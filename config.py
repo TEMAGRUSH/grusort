@@ -15,12 +15,15 @@ from typing import Any, Iterable, Mapping
 
 import yaml
 
+from rules import MB, Rule
+
 LOGGER = logging.getLogger(__name__)
 
 DEFAULT_CONFIG_NAME = "config.yaml"
 DEFAULT_TEMPLATE = "{date}_{name}.{ext}"
 DEFAULT_DEBOUNCE_SECONDS = 4
 DEFAULT_HISTORY_DB = "~/.downloads_sorter/history.db"
+DEFAULT_SORT_LIMIT = 500
 
 #: Плейсхолдеры, допустимые в rename.template.
 ALLOWED_PLACEHOLDERS = frozenset({"date", "name", "ext", "category"})
@@ -34,6 +37,9 @@ KNOWN_KEYS = frozenset(
         "debounce_seconds",
         "dry_run",
         "sort_on_start",
+        "sort_on_start_limit",
+        "theme",
+        "rules",
         "log_file",
         "history_db",
     }
@@ -63,6 +69,9 @@ class Config:
     debounce_seconds: int
     dry_run: bool
     sort_on_start: bool
+    sort_on_start_limit: int
+    theme: str
+    rules: tuple[Rule, ...]
     log_file: Path | None
     history_db: Path
 
@@ -129,6 +138,13 @@ def load_config(
     )
     dry_run = _parse_bool(raw.get("dry_run", False), "dry_run")
     sort_on_start = _parse_bool(raw.get("sort_on_start", True), "sort_on_start")
+    sort_on_start_limit = _parse_int(
+        raw.get("sort_on_start_limit", DEFAULT_SORT_LIMIT),
+        "sort_on_start_limit",
+        minimum=0,
+    )
+    theme = _parse_theme(raw.get("theme", "light"))
+    rules = _parse_rules(raw.get("rules"))
     log_file = _resolve_optional_path(raw.get("log_file"), base_dir, "log_file")
     history_db = _resolve_path(
         raw.get("history_db", DEFAULT_HISTORY_DB), base_dir, "history_db"
@@ -145,6 +161,9 @@ def load_config(
         debounce_seconds=debounce_seconds,
         dry_run=dry_run,
         sort_on_start=sort_on_start,
+        sort_on_start_limit=sort_on_start_limit,
+        theme=theme,
+        rules=rules,
         log_file=log_file,
         history_db=history_db,
     )
@@ -247,6 +266,110 @@ def _validate_category_name(category: str) -> None:
         )
     if category != category.strip() or category.endswith("."):
         raise ConfigError(f"Некорректное имя категории: {category!r}")
+
+
+def _parse_theme(value: Any) -> str:
+    """Тема оформления: light или dark."""
+    if value is None:
+        return "light"
+    if not isinstance(value, str):
+        raise ConfigError("Поле 'theme' должно быть строкой: light или dark")
+    theme = value.strip().lower()
+    if theme not in {"light", "dark"}:
+        raise ConfigError(f"Неизвестная тема {value!r}: допустимы light и dark")
+    return theme
+
+
+def _parse_rules(value: Any) -> tuple[Rule, ...]:
+    """Разобрать список правил классификации (порядок = приоритет)."""
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise ConfigError("Секция 'rules' должна быть списком правил")
+
+    rules: list[Rule] = []
+    for index, item in enumerate(value, start=1):
+        if not isinstance(item, Mapping):
+            raise ConfigError(f"Правило #{index}: ожидался словарь")
+        unknown = set(item) - {
+            "category", "title", "patterns", "extensions",
+            "min_size_mb", "max_size_mb", "older_than_days",
+        }
+        if unknown:
+            LOGGER.warning(
+                "Правило #%s: неизвестные ключи игнорируются: %s",
+                index, ", ".join(sorted(map(str, unknown))),
+            )
+
+        category = item.get("category")
+        if not isinstance(category, str) or not category.strip():
+            raise ConfigError(f"Правило #{index}: не задана категория")
+        category = category.strip()
+        _validate_category_name(category)
+
+        title = item.get("title") or ""
+        if not isinstance(title, str):
+            raise ConfigError(f"Правило #{index}: title должен быть строкой")
+
+        patterns = _parse_string_list(item.get("patterns"), f"правило #{index}.patterns")
+        extensions = tuple(
+            ext.strip().lower().lstrip(".")
+            for ext in _parse_string_list(item.get("extensions"), f"правило #{index}.extensions")
+            if ext.strip()
+        )
+
+        min_size = _parse_optional_mb(item.get("min_size_mb"), f"правило #{index}.min_size_mb")
+        max_size = _parse_optional_mb(item.get("max_size_mb"), f"правило #{index}.max_size_mb")
+        if min_size is not None and max_size is not None and min_size > max_size:
+            raise ConfigError(f"Правило #{index}: min_size_mb больше max_size_mb")
+
+        older = item.get("older_than_days")
+        if older is not None:
+            older = _parse_int(older, f"правило #{index}.older_than_days", minimum=0)
+
+        rule = Rule(
+            category=category,
+            title=title.strip(),
+            patterns=tuple(pattern.strip() for pattern in patterns if pattern.strip()),
+            extensions=extensions,
+            min_size=min_size,
+            max_size=max_size,
+            older_than_days=older,
+        )
+        if not rule.has_conditions:
+            raise ConfigError(
+                f"Правило #{index} ({category}): нужно хотя бы одно условие — "
+                "patterns, extensions, min_size_mb, max_size_mb или older_than_days"
+            )
+        rules.append(rule)
+
+    return tuple(rules)
+
+
+def _parse_string_list(value: Any, field_name: str) -> list[str]:
+    """Список строк; одиночная строка тоже допускается."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, Iterable):
+        items = list(value)
+        for item in items:
+            if not isinstance(item, str):
+                raise ConfigError(f"{field_name}: элементы должны быть строками")
+        return items
+    raise ConfigError(f"{field_name}: ожидался список строк")
+
+
+def _parse_optional_mb(value: Any, field_name: str) -> int | None:
+    """Размер в мегабайтах (число) -> байты."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ConfigError(f"{field_name}: ожидалось число мегабайт")
+    if value < 0:
+        raise ConfigError(f"{field_name}: размер не может быть отрицательным")
+    return int(float(value) * MB)
 
 
 def _parse_rename(value: Any) -> RenameConfig:

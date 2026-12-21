@@ -30,6 +30,7 @@ from config import Config
 from history import History
 from mover import MoveOutcome, move_file
 from renamer import Renamer
+from rules import RuleEngine
 
 LOGGER = logging.getLogger(__name__)
 
@@ -64,7 +65,7 @@ class SortReport:
 def process_file(
     path: str | Path,
     config: Config,
-    classifier: Classifier,
+    classifier: RuleEngine,
     renamer: Renamer,
     history: History | None,
     *,
@@ -93,8 +94,12 @@ def process_file(
     if not source.is_file():
         LOGGER.debug("Пропуск (уже не файл): %s", source)
         return None
+    if _key(source.parent) != _key(config.watch_dir):
+        # Страховка: файлы внутри папок категорий не трогаем даже при лишних событиях.
+        LOGGER.debug("Пропуск файла вне корня папки: %s", source)
+        return None
 
-    category = classifier.classify(source.name)
+    category = classifier.classify(source)
     new_name = renamer.apply(source.name, category)
     target_dir = config.watch_dir / category
 
@@ -153,7 +158,7 @@ class DownloadsWatcher:
     def __init__(self, config: Config, *, dry_run: bool | None = None) -> None:
         self._config = config
         self._dry_run = config.dry_run if dry_run is None else dry_run
-        self._classifier = Classifier(config.categories)
+        self._classifier = RuleEngine(config.rules, Classifier(config.categories))
         self._renamer = Renamer(config.rename.enabled, config.rename.template)
         # В dry-run история не нужна: база даже не создаётся.
         self._history: History | None = (
@@ -319,7 +324,7 @@ def sort_existing(config: Config, *, dry_run: bool) -> SortReport:
     Обрабатываются только файлы в корне папки: подпапки не трогаются, поэтому
     повторный запуск не создаёт рекурсии и не перемешивает уже разложенное.
     """
-    classifier = Classifier(config.categories)
+    classifier = RuleEngine(config.rules, Classifier(config.categories))
     renamer = Renamer(config.rename.enabled, config.rename.template)
     report = SortReport()
     # В dry-run база истории не создаётся и не пишется.
@@ -353,7 +358,7 @@ def sort_existing(config: Config, *, dry_run: bool) -> SortReport:
                 report.skipped += 1
                 continue
             report.moved += 1
-            category = classifier.classify(outcome.src.name)
+            category = outcome.dst.parent.name
             report.categories[category] = report.categories.get(category, 0) + 1
     finally:
         if history is not None:

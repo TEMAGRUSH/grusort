@@ -31,6 +31,25 @@ dry_run: false
 # true — при запуске приложения сразу разложить то, что уже лежит в корне папки.
 sort_on_start: true
 
+# Предохранитель: если файлов больше — автосортировка откладывается и просит подтверждения.
+sort_on_start_limit: 500
+
+# light или dark (тема применяется при запуске приложения).
+theme: light
+
+# Правила: проверяются по порядку ДО расширений, первое совпадение выигрывает.
+# Достаточно одного условия; «category» — папка назначения.
+rules:
+  - category: images
+    title: "Скриншоты"
+    patterns: ["screenshot*", "screen shot*", "скрин*"]
+  - category: video
+    title: "Большие видео"
+    min_size_mb: 200
+  - category: archives
+    title: "Старые архивы"
+    older_than_days: 30
+
 # Лог в файл (null — только консоль).
 log_file: "~/.downloads_sorter/sorter.log"
 

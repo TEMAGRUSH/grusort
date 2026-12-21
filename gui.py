@@ -15,9 +15,10 @@ import logging
 import os
 import queue
 import shutil
+import subprocess
 import sys
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, font as tkfont, messagebox, ttk
@@ -26,6 +27,7 @@ import yaml
 
 from config import Config, ConfigError, load_config
 from history import History, MoveRecord
+from rules import MB, Rule
 from watcher import DownloadsWatcher, sort_existing
 
 APP_TITLE = "GRUSORT"
@@ -45,25 +47,87 @@ HISTORY_ROWS = 1000
 LOG_MAX_LINES = 3000
 LOG_QUEUE_LIMIT = 5000
 
-PAGE = "#f5f6fb"
-CARD = "#ffffff"
-BORDER = "#e6e9f2"
-TEXT = "#111827"
-MUTED = "#6b7280"
 ACCENT = "#4f46e5"
 ACCENT_HOVER = "#4338ca"
-ACCENT_SOFT = "#eef0ff"
 GREEN = "#16a34a"
 GREEN_HOVER = "#15803d"
 RED = "#e11d48"
 RED_HOVER = "#be123c"
 AMBER = "#d97706"
-SIDEBAR = "#0f1524"
-SIDEBAR_HOVER = "#1a2334"
-SIDEBAR_ACTIVE = "#1d2740"
-SIDEBAR_TEXT = "#a9b4c7"
-SIDEBAR_TEXT_ACTIVE = "#ffffff"
-LOG_BG = "#0b1220"
+
+LIGHT_THEME = {
+    "PAGE": "#f5f6fb",
+    "CARD": "#ffffff",
+    "BORDER": "#e6e9f2",
+    "TEXT": "#111827",
+    "MUTED": "#6b7280",
+    "GHOST": "#eceef7",
+    "GHOST_HOVER": "#e2e5f2",
+    "ACCENT_SOFT": "#eef0ff",
+    "DANGER_SOFT": "#fdeef2",
+    "DANGER_SOFT_HOVER": "#fbdde6",
+    "ROW_SOFT": "#f8f9fd",
+    "ROW_STRIPE": "#fafbff",
+    "TEXT_DIM": "#9aa3b2",
+    "SHADOW": "#e7eaf4",
+    "NOTICE_BG": "#fdf3e3",
+    "NOTICE_FG": "#92400e",
+    "SIDEBAR": "#0f1524",
+    "SIDEBAR_HOVER": "#1a2334",
+    "SIDEBAR_ACTIVE": "#1d2740",
+    "SIDEBAR_TEXT": "#a9b4c7",
+    "SIDEBAR_TEXT_ACTIVE": "#ffffff",
+    "LOG_BG": "#0b1220",
+}
+
+DARK_THEME = {
+    "PAGE": "#0e1320",
+    "CARD": "#172032",
+    "BORDER": "#253249",
+    "TEXT": "#e7edf8",
+    "MUTED": "#8b98ad",
+    "GHOST": "#222d45",
+    "GHOST_HOVER": "#2c3a58",
+    "ACCENT_SOFT": "#1d2440",
+    "DANGER_SOFT": "#371725",
+    "DANGER_SOFT_HOVER": "#4a1e31",
+    "ROW_SOFT": "#131c2c",
+    "ROW_STRIPE": "#141e30",
+    "TEXT_DIM": "#7b879b",
+    "SHADOW": "#090d16",
+    "NOTICE_BG": "#33260f",
+    "NOTICE_FG": "#f0c274",
+    "SIDEBAR": "#080d17",
+    "SIDEBAR_HOVER": "#121b2a",
+    "SIDEBAR_ACTIVE": "#1b2740",
+    "SIDEBAR_TEXT": "#93a1b8",
+    "SIDEBAR_TEXT_ACTIVE": "#ffffff",
+    "LOG_BG": "#060a12",
+}
+
+#: Текущая палитра (переопределяется apply_theme).
+PAGE = LIGHT_THEME["PAGE"]
+CARD = LIGHT_THEME["CARD"]
+BORDER = LIGHT_THEME["BORDER"]
+TEXT = LIGHT_THEME["TEXT"]
+MUTED = LIGHT_THEME["MUTED"]
+GHOST = LIGHT_THEME["GHOST"]
+GHOST_HOVER = LIGHT_THEME["GHOST_HOVER"]
+ACCENT_SOFT = LIGHT_THEME["ACCENT_SOFT"]
+DANGER_SOFT = LIGHT_THEME["DANGER_SOFT"]
+DANGER_SOFT_HOVER = LIGHT_THEME["DANGER_SOFT_HOVER"]
+ROW_SOFT = LIGHT_THEME["ROW_SOFT"]
+ROW_STRIPE = LIGHT_THEME["ROW_STRIPE"]
+TEXT_DIM = LIGHT_THEME["TEXT_DIM"]
+SHADOW = LIGHT_THEME["SHADOW"]
+NOTICE_BG = LIGHT_THEME["NOTICE_BG"]
+NOTICE_FG = LIGHT_THEME["NOTICE_FG"]
+SIDEBAR = LIGHT_THEME["SIDEBAR"]
+SIDEBAR_HOVER = LIGHT_THEME["SIDEBAR_HOVER"]
+SIDEBAR_ACTIVE = LIGHT_THEME["SIDEBAR_ACTIVE"]
+SIDEBAR_TEXT = LIGHT_THEME["SIDEBAR_TEXT"]
+SIDEBAR_TEXT_ACTIVE = LIGHT_THEME["SIDEBAR_TEXT_ACTIVE"]
+LOG_BG = LIGHT_THEME["LOG_BG"]
 
 FAMILY = "Segoe UI" if sys.platform == "win32" else "Helvetica"
 MONO = "Consolas" if sys.platform == "win32" else "Menlo"
@@ -74,13 +138,39 @@ LOG_FORMAT = "%(asctime)s | %(levelname)-7s | %(message)s"
 PALETTE = ["#4f46e5", "#6366f1", "#818cf8", "#0ea5e9", "#22c55e", "#f59e0b", "#e11d48"]
 
 #: Мягкие фоны под цвет акцента (бейджи карточек).
-SOFT_COLORS = {
-    ACCENT: "#eef0ff",
-    "#0ea5e9": "#e6f5fd",
-    GREEN: "#e8f6ee",
-    RED: "#fdeef2",
-    AMBER: "#fdf3e3",
-}
+SOFT_COLORS: dict[str, str] = {}
+
+
+def apply_theme(name: str) -> None:
+    """Переключить палитру до создания окна (тема из конфига)."""
+    global PAGE, CARD, BORDER, TEXT, MUTED, GHOST, GHOST_HOVER, ACCENT_SOFT
+    global DANGER_SOFT, DANGER_SOFT_HOVER, ROW_SOFT, ROW_STRIPE, TEXT_DIM
+    global SHADOW, NOTICE_BG, NOTICE_FG, SIDEBAR, SIDEBAR_HOVER, SIDEBAR_ACTIVE
+    global SIDEBAR_TEXT, SIDEBAR_TEXT_ACTIVE, LOG_BG
+
+    palette = DARK_THEME if name == "dark" else LIGHT_THEME
+    globals().update(palette)
+
+    SOFT_COLORS.clear()
+    if name == "dark":
+        SOFT_COLORS.update({
+            ACCENT: "#252b50",
+            "#0ea5e9": "#123243",
+            GREEN: "#12352a",
+            RED: "#3a1524",
+            AMBER: "#3a2a12",
+        })
+    else:
+        SOFT_COLORS.update({
+            ACCENT: "#eef0ff",
+            "#0ea5e9": "#e6f5fd",
+            GREEN: "#e8f6ee",
+            RED: "#fdeef2",
+            AMBER: "#fdf3e3",
+        })
+
+
+apply_theme("light")
 
 
 def _short_path(path: Path) -> str:
@@ -93,13 +183,14 @@ def _short_path(path: Path) -> str:
 
 def _soft_color(color: str) -> str:
     """Мягкий фон для акцентного цвета."""
-    return SOFT_COLORS.get(color, "#eef0ff")
+    return SOFT_COLORS.get(color, ACCENT_SOFT)
 
 PAGES: tuple[tuple[str, str, str], ...] = (
     ("monitor", "Монитор", "Что происходит прямо сейчас"),
     ("history", "История", "Перемещения и откат"),
+    ("rules", "Правила", "Маски, размер и возраст файлов"),
     ("stats", "Статистика", "Сводка по категориям и дням"),
-    ("settings", "Настройки", "Правила, папки и файлы"),
+    ("settings", "Настройки", "Папки, категории и тема"),
 )
 
 
@@ -244,7 +335,7 @@ class Card(tk.Canvas):
         self.delete("shadow")
         self.create_polygon(
             _rounded_points(3, 5, width - 3, height - 1, self._radius),
-            smooth=True, splinesteps=24, fill="#e7eaf4", outline="", tags="shadow",
+            smooth=True, splinesteps=24, fill=SHADOW, outline="", tags="shadow",
         )
         self.create_polygon(
             _rounded_points(1, 1, width - 2, height - 4, self._radius),
@@ -428,7 +519,7 @@ class Segmented(tk.Canvas):
         self._font = tkfont.Font(family=FAMILY, size=9, weight="bold")
         self.create_polygon(
             _rounded_points(0.5, 0.5, segment_width * len(options) + 7.5, height - 0.5, height / 2),
-            smooth=True, splinesteps=20, fill="#eceef7", outline="",
+            smooth=True, splinesteps=20, fill=GHOST, outline="",
         )
         self.bind("<Button-1>", self._on_click)
         self._var.trace_add("write", lambda *_: self._paint())
@@ -499,6 +590,9 @@ class NavItem(tk.Canvas):
         elif kind == "history":
             for y in (14, 21, 28):
                 items.append(self.create_line(15, y, 31, y, fill=color, width=2))
+        elif kind == "rules":
+            for y, half in ((15, 8), (21, 5), (27, 2)):
+                items.append(self.create_line(24 - half, y, 24 + half, y, fill=color, width=3))
         elif kind == "stats":
             items.append(self.create_line(16, 30, 16, 21, fill=color, width=4))
             items.append(self.create_line(23, 30, 23, 12, fill=color, width=4))
@@ -563,18 +657,20 @@ class SorterApp(tk.Tk):
     #: Имена страниц для --tab
     TAB_INDEX = {"monitor": 0, "history": 1, "stats": 2, "settings": 3}
 
-    def __init__(self, config_path: Path) -> None:
+    def __init__(self, config_path: Path, *, config: Config | None = None) -> None:
         super().__init__()
         self._config_path = config_path
-        self.settings: Config = load_config(config_path)
+        self.settings: Config = config or load_config(config_path)
         self.history = History(self.settings.history_db)
         self.watcher: DownloadsWatcher | None = None
         self._session_start = self.history.count_moves()
         self._busy = False
         self._page = "monitor"
+        self._startup_theme = self.settings.theme
         self._categories: dict[str, list[str]] = {
             name: list(exts) for name, exts in self.settings.categories.items()
         }
+        self._rules: list[dict] = [self._rule_to_dict(rule) for rule in self.settings.rules]
         self._history_rows: dict[str, MoveRecord] = {}
         self._cat_data: list[tuple[str, int]] = []
         self._day_data: list[tuple[str, int]] = []
@@ -592,6 +688,7 @@ class SorterApp(tk.Tk):
         self._build_shell()
         self._build_monitor_page()
         self._build_history_page()
+        self._build_rules_page()
         self._build_stats_page()
         self._build_settings_page()
         self._load_settings_form()
@@ -601,6 +698,11 @@ class SorterApp(tk.Tk):
         self._show_page("monitor")
         self._place_window()
 
+        self.bind_all("<Control-z>", lambda _event: self._undo_last())
+        self.bind_all("<Control-f>", lambda _event: self._focus_search())
+        self.bind_all("<Control-a>", lambda _event: self._select_all())
+        self.bind_all("<F5>", lambda _event: self._refresh_current())
+        self.bind_all("<Escape>", lambda _event: self._clear_selection())
         self.bind_all("<Control-Tab>", lambda _event: self._cycle_page(1))
         self.bind_all("<Control-Shift-Tab>", lambda _event: self._cycle_page(-1))
         self.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -667,7 +769,7 @@ class SorterApp(tk.Tk):
                         arrowsize=12, relief="flat")
         style.configure("Treeview", background=CARD, fieldbackground=CARD, rowheight=31,
                         borderwidth=0, font=(FAMILY, 9))
-        style.configure("Treeview.Heading", background="#f8f9fd", foreground=MUTED,
+        style.configure("Treeview.Heading", background=ROW_SOFT, foreground=MUTED,
                         relief="flat", padding=(10, 9), font=(FAMILY, 9, "bold"))
         style.map("Treeview.Heading", background=[("active", "#f2f4fa")])
         style.map("Treeview", background=[("selected", ACCENT_SOFT)], foreground=[("selected", TEXT)])
@@ -816,7 +918,7 @@ class SorterApp(tk.Tk):
         if page == "monitor":
             PillButton(
                 self.header_actions, "Предпросмотр", self._on_dry_run,
-                bg="#eceef7", fg=TEXT, hover="#e2e5f2", parent_bg=PAGE, radius=10,
+                bg=GHOST, fg=TEXT, hover=GHOST_HOVER, parent_bg=PAGE, radius=10,
             ).pack(side="left", padx=(0, 8))
             self.btn_sort = PillButton(
                 self.header_actions, "Разобрать сейчас", self._on_sort_now,
@@ -826,10 +928,19 @@ class SorterApp(tk.Tk):
         elif page == "history":
             PillButton(
                 self.header_actions, "Обновить", self._refresh_history,
-                bg="#eceef7", fg=TEXT, hover="#e2e5f2", parent_bg=PAGE, radius=10,
+                bg=GHOST, fg=TEXT, hover=GHOST_HOVER, parent_bg=PAGE, radius=10,
             ).pack(side="left", padx=(0, 8))
             PillButton(
                 self.header_actions, "Экспорт в CSV", self._export_history,
+                bg=ACCENT, hover=ACCENT_HOVER, parent_bg=PAGE, radius=10,
+            ).pack(side="left")
+        elif page == "rules":
+            PillButton(
+                self.header_actions, "Добавить правило", self._add_rule,
+                bg=GHOST, fg=TEXT, hover=GHOST_HOVER, parent_bg=PAGE, radius=10,
+            ).pack(side="left", padx=(0, 8))
+            PillButton(
+                self.header_actions, "Сохранить", self._save_settings,
                 bg=ACCENT, hover=ACCENT_HOVER, parent_bg=PAGE, radius=10,
             ).pack(side="left")
         elif page == "stats":
@@ -840,7 +951,7 @@ class SorterApp(tk.Tk):
         else:
             PillButton(
                 self.header_actions, "Проверить", self._check_settings,
-                bg="#eceef7", fg=TEXT, hover="#e2e5f2", parent_bg=PAGE, radius=10,
+                bg=GHOST, fg=TEXT, hover=GHOST_HOVER, parent_bg=PAGE, radius=10,
             ).pack(side="left", padx=(0, 8))
             PillButton(
                 self.header_actions, "Сохранить", self._save_settings,
@@ -867,7 +978,7 @@ class SorterApp(tk.Tk):
         tk.Label(
             titles, text=title.upper(), bg=CARD, fg=MUTED, font=(FAMILY, 8, "bold"),
         ).pack(anchor="w")
-        tk.Label(titles, text=hint, bg=CARD, fg="#9aa3b2", font=(FAMILY, 8)).pack(anchor="w")
+        tk.Label(titles, text=hint, bg=CARD, fg=TEXT_DIM, font=(FAMILY, 8)).pack(anchor="w")
 
         value = tk.Label(card.body, text="0", bg=CARD, fg=TEXT, font=(FAMILY, 28, "bold"))
         value.pack(anchor="w", pady=(6, 0))
@@ -875,7 +986,7 @@ class SorterApp(tk.Tk):
 
     def _build_monitor_page(self) -> None:
         page = self.pages["monitor"]
-        page.grid_rowconfigure(1, weight=1)
+        page.grid_rowconfigure(2, weight=1)
         page.grid_columnconfigure(0, weight=1)
 
         cards = tk.Frame(page, bg=PAGE)
@@ -892,8 +1003,21 @@ class SorterApp(tk.Tk):
             cards, 2, "Можно отменить", GREEN, "доступно для undo",
         )
 
+        self.notice = tk.Frame(page, bg=NOTICE_BG)
+        self.notice.columnconfigure(0, weight=1)
+        self.notice_label = tk.Label(
+            self.notice, text="", bg=NOTICE_BG, fg=NOTICE_FG,
+            font=(FAMILY, 9), anchor="w", justify="left",
+        )
+        self.notice_label.grid(row=0, column=0, sticky="w", padx=14, pady=10)
+        PillButton(
+            self.notice, "Разобрать всё равно", self._on_sort_now,
+            bg=AMBER, hover="#b45309", parent_bg=NOTICE_BG,
+            height=28, radius=8, font_size=9, padx=12,
+        ).grid(row=0, column=1, padx=10, pady=6)
+
         holder = Card(page, padding=18)
-        holder.grid(row=1, column=0, sticky="nsew", pady=(14, 0))
+        holder.grid(row=2, column=0, sticky="nsew", pady=(14, 0))
         body = holder.body
         body.grid_columnconfigure(0, weight=1)
         body.grid_rowconfigure(1, weight=1)
@@ -909,11 +1033,11 @@ class SorterApp(tk.Tk):
         Switch(bar, self._autoscroll, parent_bg=CARD, width=40, height=22).pack(side="left", padx=(12, 6))
         tk.Label(bar, text="автопрокрутка", bg=CARD, fg=MUTED, font=(FAMILY, 9)).pack(side="left")
         PillButton(
-            bar, "Очистить", self._clear_log, bg="#eceef7", fg=TEXT, hover="#e2e5f2",
+            bar, "Очистить", self._clear_log, bg=GHOST, fg=TEXT, hover=GHOST_HOVER,
             parent_bg=CARD, height=28, radius=8, font_size=9, padx=12,
         ).pack(side="right")
         PillButton(
-            bar, "Файл лога", self._open_log_file, bg="#eceef7", fg=TEXT, hover="#e2e5f2",
+            bar, "Файл лога", self._open_log_file, bg=GHOST, fg=TEXT, hover=GHOST_HOVER,
             parent_bg=CARD, height=28, radius=8, font_size=9, padx=12,
         ).pack(side="right", padx=6)
 
@@ -935,6 +1059,14 @@ class SorterApp(tk.Tk):
         self.log_text.tag_config("ERROR", foreground="#f87171")
         self.log_text.tag_config("DEBUG", foreground="#64748b")
 
+    def _show_notice(self, text: str) -> None:
+        """Показать предупреждение над логом (например, про лимит автосортировки)."""
+        self.notice_label.configure(text=text)
+        self.notice.grid(row=1, column=0, sticky="ew", pady=(12, 0))
+
+    def _hide_notice(self) -> None:
+        self.notice.grid_remove()
+
     def _clear_log(self) -> None:
         self.log_text.configure(state="normal")
         self.log_text.delete("1.0", "end")
@@ -953,9 +1085,9 @@ class SorterApp(tk.Tk):
 
         tk.Label(filters, text="Поиск", bg=PAGE, fg=MUTED, font=(FAMILY, 9)).grid(row=0, column=0, sticky="w")
         self.search_var = tk.StringVar()
-        search = ttk.Entry(filters, textvariable=self.search_var)
-        search.grid(row=0, column=1, sticky="ew", padx=10, ipady=1)
-        search.bind("<KeyRelease>", lambda _event: self._refresh_history())
+        self.search_entry = ttk.Entry(filters, textvariable=self.search_var)
+        self.search_entry.grid(row=0, column=1, sticky="ew", padx=10, ipady=1)
+        self.search_entry.bind("<KeyRelease>", lambda _event: self._refresh_history())
 
         self.filter_var = tk.StringVar(value="Все")
         Segmented(
@@ -963,17 +1095,25 @@ class SorterApp(tk.Tk):
             command=self._refresh_history, parent_bg=PAGE, segment_width=104,
         ).grid(row=0, column=2, sticky="e")
 
+        self.period_var = tk.StringVar(value="Всё время")
+        period = ttk.Combobox(
+            filters, textvariable=self.period_var, state="readonly", width=11,
+            values=["Всё время", "Сегодня", "7 дней", "30 дней"],
+        )
+        period.grid(row=0, column=3, padx=(10, 0))
+        period.bind("<<ComboboxSelected>>", lambda _event: self._refresh_history())
+
         # строка действий
         actions = tk.Frame(page, bg=PAGE)
         actions.grid(row=1, column=0, sticky="ew", pady=(10, 0))
 
         PillButton(
             actions, "Выбрать все", self._select_all,
-            bg="#eceef7", fg=TEXT, hover="#e2e5f2", parent_bg=PAGE, height=32, radius=9, font_size=9,
+            bg=GHOST, fg=TEXT, hover=GHOST_HOVER, parent_bg=PAGE, height=32, radius=9, font_size=9,
         ).pack(side="left")
         PillButton(
             actions, "Снять выбор", self._clear_selection,
-            bg="#eceef7", fg=TEXT, hover="#e2e5f2", parent_bg=PAGE, height=32, radius=9, font_size=9,
+            bg=GHOST, fg=TEXT, hover=GHOST_HOVER, parent_bg=PAGE, height=32, radius=9, font_size=9,
         ).pack(side="left", padx=8)
 
         PillButton(
@@ -984,7 +1124,7 @@ class SorterApp(tk.Tk):
         ttk.Spinbox(actions, from_=1, to=100, width=4, textvariable=self.undo_n_var).pack(side="right", padx=6)
         PillButton(
             actions, "Отменить последние", self._undo_last,
-            bg="#eceef7", fg=TEXT, hover="#e2e5f2", parent_bg=PAGE, height=32, radius=9, font_size=9,
+            bg=GHOST, fg=TEXT, hover=GHOST_HOVER, parent_bg=PAGE, height=32, radius=9, font_size=9,
         ).pack(side="right")
 
         card = Card(page, padding=10)
@@ -1009,10 +1149,17 @@ class SorterApp(tk.Tk):
         self.tree.configure(yscrollcommand=scroll.set)
         self.tree.grid(row=0, column=0, sticky="nsew")
         scroll.grid(row=0, column=1, sticky="ns")
-        self.tree.tag_configure("undone", foreground="#9aa3b2", background="#f8f9fd")
+        self.tree.tag_configure("undone", foreground=TEXT_DIM, background=ROW_SOFT)
         self.tree.tag_configure("active", foreground=TEXT)
-        self.tree.tag_configure("stripe", background="#fafbff")
+        self.tree.tag_configure("stripe", background=ROW_STRIPE)
         self.tree.bind("<Double-1>", lambda _event: self._reveal_selected())
+
+        self.row_menu = tk.Menu(self, tearoff=0, bg=CARD, fg=TEXT, activebackground=ACCENT_SOFT)
+        self.row_menu.add_command(label="Открыть папку", command=self._reveal_selected)
+        self.row_menu.add_command(label="Скопировать путь", command=self._copy_path)
+        self.row_menu.add_separator()
+        self.row_menu.add_command(label="Отменить перемещение", command=self._undo_selected)
+        self.tree.bind("<Button-3>", self._popup_menu)
 
         self.history_hint = tk.Label(body, text="", bg=CARD, fg=MUTED, font=(FAMILY, 9))
         self.history_hint.grid(row=1, column=0, columnspan=2, sticky="w", pady=(8, 0))
@@ -1022,6 +1169,11 @@ class SorterApp(tk.Tk):
             return
         query = self.search_var.get().strip().lower()
         status = self.filter_var.get()
+        period = self.period_var.get()
+        threshold = ""
+        if period != "Всё время":
+            days = {"Сегодня": 1, "7 дней": 7, "30 дней": 30}[period]
+            threshold = (datetime.now() - timedelta(days=days - 1)).date().isoformat()
 
         try:
             records = self.history.recent_moves(HISTORY_ROWS)
@@ -1036,6 +1188,8 @@ class SorterApp(tk.Tk):
             if status == "Активные" and record.undone:
                 continue
             if status == "Отменённые" and not record.undone:
+                continue
+            if threshold and record.ts[:10] < threshold:
                 continue
             if query and query not in record.src.lower() and query not in record.dst.lower():
                 continue
@@ -1057,6 +1211,273 @@ class SorterApp(tk.Tk):
 
         self.history_hint.configure(
             text=f"Показано {shown} из {len(records)} последних записей   ·   двойной клик открывает папку файла"
+        )
+
+    # -------------------------------------------------------------------- правила
+    def _build_rules_page(self) -> None:
+        page = self.pages["rules"]
+        page.grid_rowconfigure(1, weight=1)
+        page.grid_columnconfigure(0, weight=1)
+
+        top = tk.Frame(page, bg=PAGE)
+        top.grid(row=0, column=0, sticky="ew")
+        tk.Label(
+            top, text="Проверяются по порядку, первое совпадение выигрывает",
+            bg=PAGE, fg=MUTED, font=(FAMILY, 9),
+        ).pack(side="left")
+
+        buttons = tk.Frame(page, bg=PAGE)
+        buttons.grid(row=2, column=0, sticky="w", pady=(10, 0))
+        PillButton(
+            buttons, "Добавить", self._add_rule, bg=ACCENT, hover=ACCENT_HOVER,
+            parent_bg=PAGE, height=30, radius=8, font_size=9, padx=14,
+        ).pack(side="left")
+        PillButton(
+            buttons, "Изменить", self._edit_rule, bg=GHOST, fg=TEXT, hover=GHOST_HOVER,
+            parent_bg=PAGE, height=30, radius=8, font_size=9, padx=14,
+        ).pack(side="left", padx=8)
+        PillButton(
+            buttons, "Удалить", self._delete_rule, bg=DANGER_SOFT, fg=RED, hover=DANGER_SOFT_HOVER,
+            parent_bg=PAGE, height=30, radius=8, font_size=9, padx=14,
+        ).pack(side="left")
+        PillButton(
+            buttons, "Выше", lambda: self._move_rule(-1), bg=GHOST, fg=TEXT, hover=GHOST_HOVER,
+            parent_bg=PAGE, height=30, radius=8, font_size=9, padx=14,
+        ).pack(side="left", padx=(16, 6))
+        PillButton(
+            buttons, "Ниже", lambda: self._move_rule(1), bg=GHOST, fg=TEXT, hover=GHOST_HOVER,
+            parent_bg=PAGE, height=30, radius=8, font_size=9, padx=14,
+        ).pack(side="left")
+
+        card = Card(page, padding=10)
+        card.grid(row=1, column=0, sticky="nsew", pady=(10, 0))
+        body = card.body
+        body.grid_rowconfigure(0, weight=1)
+        body.grid_columnconfigure(0, weight=1)
+
+        self.rules_tree = ttk.Treeview(
+            body, columns=("order", "category", "condition"), show="headings", selectmode="browse",
+        )
+        self.rules_tree.heading("order", text="#")
+        self.rules_tree.heading("category", text="Категория")
+        self.rules_tree.heading("condition", text="Условие")
+        self.rules_tree.column("order", width=50, anchor="w", stretch=False)
+        self.rules_tree.column("category", width=180, anchor="w", stretch=False)
+        self.rules_tree.column("condition", width=520, anchor="w", stretch=True)
+        scroll = ttk.Scrollbar(body, orient="vertical", command=self.rules_tree.yview)
+        self.rules_tree.configure(yscrollcommand=scroll.set)
+        self.rules_tree.grid(row=0, column=0, sticky="nsew")
+        scroll.grid(row=0, column=1, sticky="ns")
+        self.rules_tree.bind("<Double-1>", lambda _event: self._edit_rule())
+
+        self.rules_hint = tk.Label(
+            body,
+            text="Правил нет — файлы раскладываются только по расширениям. Изменения применяются кнопкой «Сохранить» на вкладке «Настройки» или ниже.",
+            bg=CARD, fg=MUTED, font=(FAMILY, 9), anchor="w", justify="left", wraplength=780,
+        )
+        self.rules_hint.grid(row=1, column=0, columnspan=2, sticky="w", pady=(8, 0))
+
+        self._refresh_rules_tree()
+
+    @staticmethod
+    def _rule_to_dict(rule: Rule) -> dict:
+        """Правило -> редактируемый словарь."""
+        return {
+            "category": rule.category,
+            "title": rule.title,
+            "patterns": list(rule.patterns),
+            "extensions": list(rule.extensions),
+            "min_size_mb": round(rule.min_size / MB) if rule.min_size else None,
+            "max_size_mb": round(rule.max_size / MB) if rule.max_size else None,
+            "older_than_days": rule.older_than_days,
+        }
+
+    @staticmethod
+    def _rule_describe(item: dict) -> str:
+        """Условие правила в человекочитаемом виде."""
+        rule = Rule(
+            category=item["category"],
+            title=item.get("title") or "",
+            patterns=tuple(item.get("patterns") or ()),
+            extensions=tuple(item.get("extensions") or ()),
+            min_size=int(item["min_size_mb"] * MB) if item.get("min_size_mb") else None,
+            max_size=int(item["max_size_mb"] * MB) if item.get("max_size_mb") else None,
+            older_than_days=item.get("older_than_days"),
+        )
+        return rule.describe()
+
+    def _refresh_rules_tree(self) -> None:
+        if not hasattr(self, "rules_tree"):
+            return
+        self.rules_tree.delete(*self.rules_tree.get_children())
+        for index, item in enumerate(self._rules, start=1):
+            self.rules_tree.insert(
+                "", "end", iid=str(index - 1),
+                values=(index, item["category"], self._rule_describe(item)),
+            )
+
+        count = len(self._rules)
+        if count:
+            hint = (
+                f"Правил: {count}. Проверяются сверху вниз, первое совпадение выигрывает. "
+                "Изменения применяются кнопкой «Сохранить»."
+            )
+        else:
+            hint = (
+                "Правил нет — файлы раскладываются только по расширениям. "
+                "Добавьте правило, чтобы учитывать маски, размер или возраст."
+            )
+        self.rules_hint.configure(text=hint, fg=MUTED)
+
+    def _rule_dialog(self, title: str, item: dict | None = None) -> dict | None:
+        item = dict(item or {})
+        dialog = tk.Toplevel(self)
+        dialog.title(title)
+        dialog.configure(bg=PAGE)
+        dialog.transient(self)
+        dialog.grab_set()
+
+        box = tk.Frame(dialog, bg=PAGE, padx=20, pady=18)
+        box.pack(fill="both", expand=True)
+        box.grid_columnconfigure(1, weight=1)
+
+        def field(row: int, label: str, value: str = "") -> tk.StringVar:
+            variable = tk.StringVar(value=value)
+            tk.Label(box, text=label, bg=PAGE, fg=MUTED, font=(FAMILY, 9), anchor="w").grid(
+                row=row, column=0, sticky="w", pady=5,
+            )
+            ttk.Entry(box, textvariable=variable, width=42).grid(
+                row=row, column=1, sticky="ew", padx=10, pady=5,
+            )
+            return variable
+
+        category_var = field(0, "Категория", item.get("category", ""))
+        title_var = field(1, "Название", item.get("title", ""))
+        patterns_var = field(2, "Маски (через запятую)", ", ".join(item.get("patterns") or []))
+        extensions_var = field(3, "Расширения", ", ".join(item.get("extensions") or []))
+        min_var = field(4, "Размер от, МБ", str(item.get("min_size_mb") or ""))
+        max_var = field(5, "Размер до, МБ", str(item.get("max_size_mb") or ""))
+        older_var = field(6, "Старше, дней", str(item.get("older_than_days") or ""))
+
+        tk.Label(
+            box, text="Достаточно одного условия. Пустые поля игнорируются.",
+            bg=PAGE, fg=MUTED, font=(FAMILY, 8),
+        ).grid(row=7, column=0, columnspan=2, sticky="w", pady=(6, 0))
+
+        result: dict = {}
+
+        def on_ok() -> None:
+            category = category_var.get().strip()
+            if not category:
+                messagebox.showerror(APP_TITLE, "Укажите категорию.", parent=dialog)
+                return
+
+            def as_list(raw: str) -> list[str]:
+                return [part.strip() for part in raw.replace(";", ",").split(",") if part.strip()]
+
+            def as_number(raw: str, name: str) -> float | None:
+                raw = raw.strip()
+                if not raw:
+                    return None
+                try:
+                    return float(raw.replace(",", "."))
+                except ValueError:
+                    messagebox.showerror(APP_TITLE, f"{name}: нужно число.", parent=dialog)
+                    raise ValueError from None
+
+            try:
+                min_mb = as_number(min_var.get(), "Размер от")
+                max_mb = as_number(max_var.get(), "Размер до")
+                older = as_number(older_var.get(), "Старше дней")
+            except ValueError:
+                return
+
+            patterns = as_list(patterns_var.get())
+            extensions = [ext.lower().lstrip(".") for ext in as_list(extensions_var.get())]
+            if not patterns and not extensions and min_mb is None and max_mb is None and older is None:
+                messagebox.showerror(APP_TITLE, "Нужно хотя бы одно условие.", parent=dialog)
+                return
+            if min_mb is not None and max_mb is not None and min_mb > max_mb:
+                messagebox.showerror(APP_TITLE, "«Размер от» больше «Размер до».", parent=dialog)
+                return
+
+            result.update({
+                "category": category,
+                "title": title_var.get().strip(),
+                "patterns": patterns,
+                "extensions": extensions,
+                "min_size_mb": int(min_mb) if min_mb is not None else None,
+                "max_size_mb": int(max_mb) if max_mb is not None else None,
+                "older_than_days": int(older) if older is not None else None,
+            })
+            dialog.destroy()
+
+        buttons = tk.Frame(box, bg=PAGE)
+        buttons.grid(row=8, column=0, columnspan=2, sticky="e", pady=(14, 0))
+        PillButton(
+            buttons, "Сохранить", on_ok, bg=ACCENT, hover=ACCENT_HOVER, parent_bg=PAGE,
+            height=32, radius=9,
+        ).pack(side="right")
+        PillButton(
+            buttons, "Отмена", dialog.destroy, bg=GHOST, fg=TEXT, hover=GHOST_HOVER,
+            parent_bg=PAGE, height=32, radius=9,
+        ).pack(side="right", padx=8)
+
+        dialog.bind("<Return>", lambda _event: on_ok())
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        self.wait_window(dialog)
+        return result or None
+
+    def _add_rule(self) -> None:
+        value = self._rule_dialog("Новое правило")
+        if not value:
+            return
+        self._rules.append(value)
+        self._refresh_rules_tree()
+        self._mark_unsaved()
+
+    def _edit_rule(self) -> None:
+        selection = self.rules_tree.selection()
+        if not selection:
+            messagebox.showinfo(APP_TITLE, "Выберите правило в списке.")
+            return
+        index = int(selection[0])
+        value = self._rule_dialog("Изменить правило", self._rules[index])
+        if not value:
+            return
+        self._rules[index] = value
+        self._refresh_rules_tree()
+        self._mark_unsaved()
+
+    def _delete_rule(self) -> None:
+        selection = self.rules_tree.selection()
+        if not selection:
+            return
+        index = int(selection[0])
+        if not messagebox.askyesno(APP_TITLE, "Удалить правило?"):
+            return
+        del self._rules[index]
+        self._refresh_rules_tree()
+        self._mark_unsaved()
+
+    def _move_rule(self, step: int) -> None:
+        selection = self.rules_tree.selection()
+        if not selection:
+            return
+        index = int(selection[0])
+        target = index + step
+        if not 0 <= target < len(self._rules):
+            return
+        self._rules[index], self._rules[target] = self._rules[target], self._rules[index]
+        self._refresh_rules_tree()
+        self.rules_tree.selection_set(str(target))
+        self._mark_unsaved()
+
+    def _mark_unsaved(self) -> None:
+        """Подсказать, что правки правил ещё не сохранены в конфиг."""
+        self.rules_hint.configure(
+            text="Есть несохранённые изменения — нажмите «Сохранить» в шапке или на вкладке «Настройки».",
+            fg=NOTICE_FG,
         )
 
     # ----------------------------------------------------------------- статистика
@@ -1200,6 +1621,7 @@ class SorterApp(tk.Tk):
         self.var_log = tk.StringVar()
         self.var_db = tk.StringVar()
         self.var_sort_on_start = tk.BooleanVar()
+        self.var_theme = tk.StringVar(value=self.settings.theme)
         self.autostart_var = tk.BooleanVar(value=self._autostart_enabled())
 
         form_card = Card(page, padding=18, fit_height=True)
@@ -1215,8 +1637,8 @@ class SorterApp(tk.Tk):
         ).grid(row=0, column=0, sticky="w", padx=(0, 14))
         ttk.Entry(watch_line, textvariable=self.var_watch).grid(row=0, column=1, sticky="ew")
         PillButton(
-            watch_line, "Выбрать", self._choose_watch_dir, bg="#eceef7", fg=TEXT,
-            hover="#e2e5f2", parent_bg=CARD, height=32, radius=9, font_size=9, padx=12,
+            watch_line, "Выбрать", self._choose_watch_dir, bg=GHOST, fg=TEXT,
+            hover=GHOST_HOVER, parent_bg=CARD, height=32, radius=9, font_size=9, padx=12,
         ).grid(row=0, column=2, padx=(8, 0))
 
         columns = tk.Frame(form, bg=CARD)
@@ -1280,7 +1702,7 @@ class SorterApp(tk.Tk):
             box.grid_columnconfigure(0, weight=1)
             ttk.Entry(box, textvariable=self.var_log).grid(row=0, column=0, sticky="ew")
             PillButton(
-                box, "Выбрать", self._choose_log_file, bg="#eceef7", fg=TEXT, hover="#e2e5f2",
+                box, "Выбрать", self._choose_log_file, bg=GHOST, fg=TEXT, hover=GHOST_HOVER,
                 parent_bg=CARD, height=30, radius=8, font_size=8, padx=10,
             ).grid(row=0, column=1, padx=(6, 0))
 
@@ -1359,17 +1781,17 @@ class SorterApp(tk.Tk):
             parent_bg=CARD, height=30, radius=8, font_size=9, padx=14,
         ).pack(side="left")
         PillButton(
-            buttons, "Изменить", self._edit_category, bg="#eceef7", fg=TEXT, hover="#e2e5f2",
+            buttons, "Изменить", self._edit_category, bg=GHOST, fg=TEXT, hover=GHOST_HOVER,
             parent_bg=CARD, height=30, radius=8, font_size=9, padx=14,
         ).pack(side="left", padx=8)
         PillButton(
-            buttons, "Удалить", self._delete_category, bg="#fdeef2", fg=RED, hover="#fbdde6",
+            buttons, "Удалить", self._delete_category, bg=DANGER_SOFT, fg=RED, hover=DANGER_SOFT_HOVER,
             parent_bg=CARD, height=30, radius=8, font_size=9, padx=14,
         ).pack(side="left")
 
         PillButton(
             body, "Открыть папку загрузок", lambda: _open_path(self.settings.watch_dir),
-            bg="#eceef7", fg=TEXT, hover="#e2e5f2", parent_bg=CARD,
+            bg=GHOST, fg=TEXT, hover=GHOST_HOVER, parent_bg=CARD,
             height=30, radius=8, font_size=9, padx=14,
         ).grid(row=2, column=0, sticky="e")
 
@@ -1382,6 +1804,7 @@ class SorterApp(tk.Tk):
         self.var_log.set(str(self.settings.log_file) if self.settings.log_file else "")
         self.var_db.set(str(self.settings.history_db))
         self.var_sort_on_start.set(bool(self.settings.sort_on_start))
+        self.var_theme.set(self.settings.theme)
         self._refresh_category_tree()
 
     def _refresh_category_tree(self) -> None:
@@ -1408,6 +1831,9 @@ class SorterApp(tk.Tk):
             "debounce_seconds": debounce,
             "dry_run": bool(self.var_dry.get()),
             "sort_on_start": bool(self.var_sort_on_start.get()),
+            "sort_on_start_limit": self.settings.sort_on_start_limit,
+            "theme": self.var_theme.get(),
+            "rules": list(self._rules),
             "log_file": self.var_log.get().strip() or None,
             "history_db": self.var_db.get().strip(),
         }
@@ -1479,6 +1905,7 @@ class SorterApp(tk.Tk):
         old_db = self.settings.history_db
         self.settings = new_settings
         self._categories = {name: list(exts) for name, exts in new_settings.categories.items()}
+        self._rules = [self._rule_to_dict(rule) for rule in new_settings.rules]
         self._setup_logging()
 
         if Path(old_db) != Path(new_settings.history_db):
@@ -1489,10 +1916,18 @@ class SorterApp(tk.Tk):
         self._load_settings_form()
         self._side_path.configure(text=_short_path(new_settings.watch_dir))
         self._refresh_history()
+        self._refresh_rules_tree()
         self._refresh_stats()
         self._update_cards()
         self._update_running_ui()
         logging.getLogger("sorter.gui").info("Настройки применены")
+        if new_settings.theme != self._startup_theme:
+            if messagebox.askyesno(
+                APP_TITLE,
+                "Тема изменится после перезапуска. Перезапустить приложение сейчас?",
+            ):
+                self._restart_app()
+                return
         if was_running:
             self._on_start()
 
@@ -1539,7 +1974,7 @@ class SorterApp(tk.Tk):
             buttons, "Сохранить", on_ok, bg=ACCENT, hover=ACCENT_HOVER, parent_bg=PAGE, height=34, radius=9,
         ).pack(side="right")
         PillButton(
-            buttons, "Отмена", dialog.destroy, bg="#eceef7", fg=TEXT, hover="#e2e5f2",
+            buttons, "Отмена", dialog.destroy, bg=GHOST, fg=TEXT, hover=GHOST_HOVER,
             parent_bg=PAGE, height=34, radius=9,
         ).pack(side="right", padx=8)
 
@@ -1644,6 +2079,16 @@ class SorterApp(tk.Tk):
             return
         if pending == 0:
             return
+        limit = self.settings.sort_on_start_limit
+        if limit and pending > limit:
+            logging.getLogger("sorter.gui").warning(
+                "Автосортировка отложена: файлов %s больше лимита %s", pending, limit
+            )
+            self._show_notice(
+                f"В папке {pending} файлов — больше лимита автосортировки ({limit}). "
+                "Проверьте, что это ожидаемо, и запустите разбор вручную."
+            )
+            return
         logging.getLogger("sorter.gui").info(
             "Автосортировка при запуске: файлов %s", pending
         )
@@ -1687,6 +2132,7 @@ class SorterApp(tk.Tk):
             self._run_sort(dry_run=True)
 
     def _run_sort(self, *, dry_run: bool, notify: bool = True) -> None:
+        self._hide_notice()
         self._set_busy(True)
         threading.Thread(
             target=self._sort_worker, args=(dry_run, notify), daemon=True
@@ -1718,7 +2164,7 @@ class SorterApp(tk.Tk):
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
         if busy:
-            self.status_pill.set_state("● Разбор...", AMBER, "#fdf3e3")
+            self.status_pill.set_state("● Разбор...", AMBER, NOTICE_BG)
         else:
             self._update_running_ui()
         button = getattr(self, "btn_sort", None)
@@ -1777,6 +2223,34 @@ class SorterApp(tk.Tk):
             pid_file.unlink(missing_ok=True)
 
     # -------------------------------------------------------------------- undo
+    def _focus_search(self) -> None:
+        """Ctrl+F: перейти в историю и встать в поиск."""
+        self._show_page("history")
+        self.search_entry.focus_set()
+
+    def _refresh_current(self) -> None:
+        """F5: обновить текущую страницу."""
+        self._refresh_history()
+        self._refresh_stats()
+        self._update_cards()
+
+    def _copy_path(self) -> None:
+        """Скопировать полный путь выбранного файла."""
+        selection = self.tree.selection()
+        record = self._history_rows.get(selection[0]) if selection else None
+        if record is None:
+            return
+        self.clipboard_clear()
+        self.clipboard_append(record.dst)
+
+    def _popup_menu(self, event: "tk.Event") -> None:
+        row = self.tree.identify_row(event.y)
+        if not row:
+            return
+        if row not in self.tree.selection():
+            self.tree.selection_set(row)
+        self.row_menu.tk_popup(event.x_root, event.y_root)
+
     def _clear_selection(self) -> None:
         """Снять выделение со всех строк."""
         self.tree.selection_remove(*self.tree.selection())
@@ -1787,12 +2261,87 @@ class SorterApp(tk.Tk):
         if children:
             self.tree.selection_set(children)
 
+    def _confirm_undo(self, records: list[MoveRecord]) -> bool:
+        """Модальное окно со списком файлов перед массовым откатом."""
+        if not records:
+            return False
+
+        dialog = tk.Toplevel(self)
+        dialog.title("Отменить перемещения")
+        dialog.configure(bg=PAGE)
+        dialog.transient(self)
+        dialog.grab_set()
+        dialog.geometry("720x420")
+
+        tk.Label(
+            dialog, text=f"Будет возвращено файлов: {len(records)}", bg=PAGE, fg=TEXT,
+            font=(FAMILY, 13, "bold"),
+        ).pack(anchor="w", padx=18, pady=(16, 2))
+        tk.Label(
+            dialog, text="Файлы вернутся из папок категорий в исходное место.",
+            bg=PAGE, fg=MUTED, font=(FAMILY, 9),
+        ).pack(anchor="w", padx=18, pady=(0, 10))
+
+        wrap = tk.Frame(dialog, bg=CARD)
+        wrap.pack(fill="both", expand=True, padx=18)
+        preview = ttk.Treeview(wrap, columns=("name", "from", "to"), show="headings", height=10)
+        for key, title, width in (
+            ("name", "Файл", 260), ("from", "Сейчас в", 150), ("to", "Вернуть в", 150),
+        ):
+            preview.heading(key, text=title)
+            preview.column(key, width=width, anchor="w", stretch=key == "name")
+        preview.pack(side="left", fill="both", expand=True)
+        scroll = ttk.Scrollbar(wrap, orient="vertical", command=preview.yview)
+        preview.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+
+        for record in records[:200]:
+            preview.insert(
+                "", "end",
+                values=(
+                    Path(record.dst).name,
+                    Path(record.dst).parent.name,
+                    Path(record.src).parent.name or "—",
+                ),
+            )
+        if len(records) > 200:
+            preview.insert("", "end", values=(f"…и ещё {len(records) - 200}", "", ""))
+
+        result = {"ok": False}
+
+        def on_ok() -> None:
+            result["ok"] = True
+            dialog.destroy()
+
+        buttons = tk.Frame(dialog, bg=PAGE)
+        buttons.pack(fill="x", padx=18, pady=14)
+        PillButton(
+            buttons, f"Отменить {len(records)}", on_ok,
+            bg=RED, hover=RED_HOVER, parent_bg=PAGE, height=34, radius=9,
+        ).pack(side="right")
+        PillButton(
+            buttons, "Отмена", dialog.destroy,
+            bg=GHOST, fg=TEXT, hover=GHOST_HOVER, parent_bg=PAGE, height=34, radius=9,
+        ).pack(side="right", padx=8)
+
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        self.wait_window(dialog)
+        return bool(result["ok"])
+
     def _undo_selected(self) -> None:
         ids = [int(iid) for iid in self.tree.selection()]
         if not ids:
             messagebox.showinfo(APP_TITLE, "Сначала выберите строки в таблице.")
             return
-        if not messagebox.askyesno(APP_TITLE, f"Вернуть файлы обратно в папку загрузок? Записей: {len(ids)}"):
+        records = [
+            self._history_rows[str(move_id)]
+            for move_id in ids
+            if str(move_id) in self._history_rows and not self._history_rows[str(move_id)].undone
+        ]
+        if not records:
+            messagebox.showinfo(APP_TITLE, "Среди выбранных нет активных перемещений.")
+            return
+        if not self._confirm_undo(records):
             return
 
         restored = missing = failed = 0
@@ -1829,7 +2378,11 @@ class SorterApp(tk.Tk):
         if count < 1:
             messagebox.showerror(APP_TITLE, "N должно быть >= 1.")
             return
-        if not messagebox.askyesno(APP_TITLE, f"Отменить последние {count} перемещений?"):
+        records = self.history.pending_moves(count)
+        if not records:
+            messagebox.showinfo(APP_TITLE, "Нечего отменять: активных перемещений нет.")
+            return
+        if not self._confirm_undo(records):
             return
 
         results = self.history.undo_last(count)
@@ -1924,6 +2477,22 @@ class SorterApp(tk.Tk):
                 return
             logging.getLogger("sorter.gui").info("Автозапуск отключён")
 
+    def _restart_app(self) -> None:
+        """Перезапустить приложение (нужно для смены темы)."""
+        if self.watcher is not None:
+            self.watcher.stop()
+            self.watcher = None
+        try:
+            self.history.close()
+        finally:
+            pass
+        command = [sys.executable] if getattr(sys, "frozen", False) else [
+            sys.executable, str(Path(__file__).resolve())
+        ]
+        command.extend([str(self._config_path)])
+        subprocess.Popen(command, cwd=str(BASE_DIR))
+        self.destroy()
+
     # ---------------------------------------------------------------------- выход
     def _on_close(self) -> None:
         if self.watcher is not None:
@@ -1961,13 +2530,17 @@ def main(argv: list[str] | None = None) -> int:
     RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
 
     try:
-        app = SorterApp(config_path)
+        loaded = load_config(config_path)
     except ConfigError as exc:
         root = tk.Tk()
         root.withdraw()
         messagebox.showerror(APP_TITLE, f"Ошибка конфигурации:\n\n{exc}")
         root.destroy()
         return 2
+
+    apply_theme(loaded.theme)
+    try:
+        app = SorterApp(config_path, config=loaded)
     except Exception as exc:
         print(f"Не удалось запустить приложение: {exc}", file=sys.stderr)
         return 1

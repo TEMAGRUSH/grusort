@@ -3,6 +3,7 @@ build/
 dist/
 *.spec
 build_env/
+test_env/
 libs/
 .venv/
 
