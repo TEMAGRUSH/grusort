@@ -4,6 +4,7 @@ dist/
 *.spec
 build_env/
 test_env/
+.pytest_cache/
 libs/
 .venv/
 
