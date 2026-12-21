@@ -1,4 +1,9 @@
-"""Генерация assets/icon.ico для exe и ярлыка (нужен Pillow, только на этапе сборки)."""
+"""Эмблема GRUSORT: PNG для интерфейса/README и многоразмерный icon.ico для exe.
+
+Знак — монограмма «G» на скруглённой плитке с диагональным градиентом.
+Рисуется геометрией (Pillow), поэтому остаётся чёткой на 16–32 px.
+"""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -6,50 +11,85 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 SIZE = 1024
-TOP = (99, 91, 255)
-BOTTOM = (67, 56, 202)
+RADIUS = 236
+TOP = (108, 92, 255)
+BOTTOM = (59, 47, 196)
 WHITE = (255, 255, 255, 255)
+
+# Геометрия знака
+CENTER = (512, 498)
+OUTER = 336
+INNER = 206
+GAP_START = -22
+GAP_END = 30
+
+
+def diagonal_gradient(size: int, top: tuple[int, int, int], bottom: tuple[int, int, int]) -> Image.Image:
+    """Диагональный градиент слева-сверху вправо-вниз."""
+    base = Image.new("RGB", (size, size))
+    pixels = base.load()
+    for y in range(size):
+        for x in range(size):
+            ratio = (x + y) / (2 * (size - 1))
+            pixels[x, y] = tuple(
+                int(top[i] + (bottom[i] - top[i]) * ratio) for i in range(3)
+            )
+    return base
 
 
 def rounded_mask(size: int, radius: int) -> Image.Image:
-    """Маска скруглённого квадрата."""
     mask = Image.new("L", (size, size), 0)
-    draw = ImageDraw.Draw(mask)
-    draw.rounded_rectangle((0, 0, size - 1, size - 1), radius=radius, fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size - 1, size - 1), radius=radius, fill=255)
     return mask
 
 
-def vertical_gradient(size: int, top: tuple[int, int, int], bottom: tuple[int, int, int]) -> Image.Image:
-    """Вертикальный градиент."""
-    gradient = Image.new("RGB", (1, size))
-    for y in range(size):
-        ratio = y / max(size - 1, 1)
-        color = tuple(int(top[i] + (bottom[i] - top[i]) * ratio) for i in range(3))
-        gradient.putpixel((0, y), color)
-    return gradient.resize((size, size), Image.Resampling.NEAREST)
-
-
-def build_icon(path: Path) -> None:
+def build_mark() -> Image.Image:
+    """Собрать эмблему 1024×1024 с прозрачным фоном вокруг плитки."""
     canvas = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
-    background = vertical_gradient(SIZE, TOP, BOTTOM).convert("RGBA")
-    canvas.paste(background, (0, 0), rounded_mask(SIZE, 232))
+    canvas.paste(diagonal_gradient(SIZE, TOP, BOTTOM).convert("RGBA"), (0, 0), rounded_mask(SIZE, RADIUS))
 
-    draw = ImageDraw.Draw(canvas)
-    # стрелка вниз
-    draw.rounded_rectangle((452, 236, 572, 560), radius=40, fill=WHITE)
-    draw.polygon([(368, 536), (656, 536), (512, 742)], fill=WHITE)
-    # лоток
-    draw.rounded_rectangle((300, 790, 724, 866), radius=38, fill=WHITE)
+    # Кольцо «G»: белый диск с вырезанной серединой и разрывом справа.
+    ring = Image.new("L", (SIZE, SIZE), 0)
+    draw = ImageDraw.Draw(ring)
+    cx, cy = CENTER
+    draw.ellipse((cx - OUTER, cy - OUTER, cx + OUTER, cy + OUTER), fill=255)
+    draw.ellipse((cx - INNER, cy - INNER, cx + INNER, cy + INNER), fill=0)
+    draw.pieslice(
+        (cx - OUTER - 2, cy - OUTER - 2, cx + OUTER + 2, cy + OUTER + 2),
+        start=GAP_START, end=GAP_END, fill=0,
+    )
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    canvas.save(
-        path,
+    # Перекладина: справа от центра до внешнего края кольца.
+    bar_height = 118
+    draw.rectangle(
+        (cx - 22, cy - bar_height // 2, cx + OUTER, cy + bar_height // 2), fill=255
+    )
+
+    canvas.paste(Image.new("RGBA", (SIZE, SIZE), WHITE), (0, 0), ring)
+    return canvas
+
+
+def main() -> None:
+    assets = Path(__file__).with_name("assets")
+    assets.mkdir(exist_ok=True)
+
+    mark = build_mark()
+    mark.save(assets / "logo.png")
+
+    # Иконка приложения: несколько размеров, чтобы Windows брала подходящий.
+    mark.save(
+        assets / "icon.ico",
         format="ICO",
         sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
     )
-    canvas.resize((256, 256), Image.Resampling.LANCZOS).save(path.with_name("icon_preview.png"))
-    print("icon:", path)
+
+    # Логотип для сайдбара и превью для README.
+    mark.resize((96, 96), Image.Resampling.LANCZOS).save(assets / "logo-96.png")
+    mark.resize((256, 256), Image.Resampling.LANCZOS).save(assets / "logo-256.png")
+
+    print("icon.ico:", (assets / "icon.ico").stat().st_size // 1024, "KB")
+    print("logo.png:", (assets / "logo.png").stat().st_size // 1024, "KB")
 
 
 if __name__ == "__main__":
-    build_icon(Path(__file__).with_name("assets") / "icon.ico")
+    main()

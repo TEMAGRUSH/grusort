@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo-256.png" width="120" alt="GRUSORT"></p>
+
 # GRUSORT
 
 [![CI](https://github.com/TEMAGRUSH/grusort/actions/workflows/ci.yml/badge.svg)](https://github.com/TEMAGRUSH/grusort/actions/workflows/ci.yml)

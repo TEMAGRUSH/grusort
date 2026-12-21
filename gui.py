@@ -231,6 +231,14 @@ def _enable_dpi_awareness() -> None:
             pass
 
 
+def _asset_path(name: str) -> Path:
+    """Путь до ресурса: в бандле exe или рядом с исходниками."""
+    bundled = BUNDLE_DIR / "assets" / name
+    if bundled.exists():
+        return bundled
+    return BASE_DIR / "assets" / name
+
+
 def _pid_alive(pid: int) -> bool:
     """Жив ли процесс с таким PID (без сторонних библиотек)."""
     if pid <= 0:
@@ -713,6 +721,12 @@ class SorterApp(tk.Tk):
         self._log_formatter = logging.Formatter(LOG_FORMAT, "%H:%M:%S")
 
         self.title(f"{APP_TITLE} — сортёр загрузок")
+        icon_file = _asset_path("icon.ico")
+        if icon_file.exists():
+            try:
+                self.iconbitmap(default=str(icon_file))
+            except tk.TclError:
+                pass
         self.minsize(1000, 660)
         self.configure(bg=PAGE)
 
@@ -859,10 +873,8 @@ class SorterApp(tk.Tk):
     def _build_sidebar(self) -> None:
         brand = tk.Frame(self.sidebar, bg=SIDEBAR)
         brand.pack(fill="x", padx=18, pady=(22, 26))
-        mark = tk.Canvas(brand, width=38, height=38, bg=SIDEBAR, highlightthickness=0)
+        mark = self._brand_mark(brand)
         mark.pack(side="left")
-        mark.create_polygon(_rounded_points(0, 0, 38, 38, 12), smooth=True, splinesteps=20, fill=ACCENT, outline="")
-        mark.create_text(19, 20, text="G", fill="#ffffff", font=(FAMILY, 15, "bold"))
         titles = tk.Frame(brand, bg=SIDEBAR)
         titles.pack(side="left", padx=10)
         tk.Label(titles, text="GRUSORT", bg=SIDEBAR, fg="#ffffff", font=(FAMILY, 13, "bold")).pack(anchor="w")
@@ -875,6 +887,24 @@ class SorterApp(tk.Tk):
             self._nav[name] = item
 
         self._build_sidebar_status()
+
+    def _brand_mark(self, parent: tk.Misc) -> tk.Widget:
+        """Логотип GRUSORT: PNG-эмблема, а если файла нет — нарисованная плитка."""
+        logo_file = _asset_path("logo-96.png")
+        if logo_file.exists():
+            try:
+                self._logo_image = tk.PhotoImage(file=str(logo_file))
+            except tk.TclError:
+                pass
+            else:
+                return tk.Label(parent, image=self._logo_image, bg=SIDEBAR, bd=0)
+
+        fallback = tk.Canvas(parent, width=38, height=38, bg=SIDEBAR, highlightthickness=0)
+        fallback.create_polygon(
+            _rounded_points(0, 0, 38, 38, 12), smooth=True, splinesteps=20, fill=ACCENT, outline="",
+        )
+        fallback.create_text(19, 20, text="G", fill="#ffffff", font=(FAMILY, 15, "bold"))
+        return fallback
 
     def _build_sidebar_status(self) -> None:
         holder = tk.Frame(self.sidebar, bg=SIDEBAR)
