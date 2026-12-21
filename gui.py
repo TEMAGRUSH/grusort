@@ -78,6 +78,12 @@ LIGHT_THEME = {
     "SIDEBAR_TEXT": "#a9b4c7",
     "SIDEBAR_TEXT_ACTIVE": "#ffffff",
     "LOG_BG": "#0b1220",
+    "FIELD_BG": "#fbfbfe",
+    "CHIP": "#ffffff",
+    "SCROLL": "#dfe3ee",
+    "DISABLED_BG": "#e5e7eb",
+    "DISABLED_FG": "#9ca3af",
+    "SWITCH_OFF": "#cbd5e1",
 }
 
 DARK_THEME = {
@@ -103,7 +109,17 @@ DARK_THEME = {
     "SIDEBAR_TEXT": "#93a1b8",
     "SIDEBAR_TEXT_ACTIVE": "#ffffff",
     "LOG_BG": "#060a12",
+    "FIELD_BG": "#0f1726",
+    "CHIP": "#35446a",
+    "SCROLL": "#2b3752",
+    "DISABLED_BG": "#2a3245",
+    "DISABLED_FG": "#6b7688",
+    "SWITCH_OFF": "#3d4759",
 }
+
+#: Подписи переключателя темы.
+THEME_LABELS = {"light": "Светлая", "dark": "Тёмная"}
+THEME_VALUES = {label: value for value, label in THEME_LABELS.items()}
 
 #: Текущая палитра (переопределяется apply_theme).
 PAGE = LIGHT_THEME["PAGE"]
@@ -128,6 +144,12 @@ SIDEBAR_ACTIVE = LIGHT_THEME["SIDEBAR_ACTIVE"]
 SIDEBAR_TEXT = LIGHT_THEME["SIDEBAR_TEXT"]
 SIDEBAR_TEXT_ACTIVE = LIGHT_THEME["SIDEBAR_TEXT_ACTIVE"]
 LOG_BG = LIGHT_THEME["LOG_BG"]
+FIELD_BG = LIGHT_THEME["FIELD_BG"]
+CHIP = LIGHT_THEME["CHIP"]
+SCROLL = LIGHT_THEME["SCROLL"]
+DISABLED_BG = LIGHT_THEME["DISABLED_BG"]
+DISABLED_FG = LIGHT_THEME["DISABLED_FG"]
+SWITCH_OFF = LIGHT_THEME["SWITCH_OFF"]
 
 FAMILY = "Segoe UI" if sys.platform == "win32" else "Helvetica"
 MONO = "Consolas" if sys.platform == "win32" else "Menlo"
@@ -146,7 +168,8 @@ def apply_theme(name: str) -> None:
     global PAGE, CARD, BORDER, TEXT, MUTED, GHOST, GHOST_HOVER, ACCENT_SOFT
     global DANGER_SOFT, DANGER_SOFT_HOVER, ROW_SOFT, ROW_STRIPE, TEXT_DIM
     global SHADOW, NOTICE_BG, NOTICE_FG, SIDEBAR, SIDEBAR_HOVER, SIDEBAR_ACTIVE
-    global SIDEBAR_TEXT, SIDEBAR_TEXT_ACTIVE, LOG_BG
+    global SIDEBAR_TEXT, SIDEBAR_TEXT_ACTIVE, LOG_BG, FIELD_BG
+    global CHIP, SCROLL, DISABLED_BG, DISABLED_FG, SWITCH_OFF
 
     palette = DARK_THEME if name == "dark" else LIGHT_THEME
     globals().update(palette)
@@ -303,12 +326,15 @@ class Card(tk.Canvas):
         *,
         padding: int = 18,
         radius: int = 16,
-        fill: str = CARD,
-        border: str = BORDER,
-        canvas_bg: str = PAGE,
+        fill: str | None = None,
+        border: str | None = None,
+        canvas_bg: str | None = None,
         fit_height: bool = False,
         **kwargs,
     ) -> None:
+        fill = CARD if fill is None else fill
+        border = BORDER if border is None else border
+        canvas_bg = PAGE if canvas_bg is None else canvas_bg
         super().__init__(master, bg=canvas_bg, highlightthickness=0, bd=0, **kwargs)
         self._radius = radius
         self._padding = padding
@@ -362,18 +388,21 @@ class PillButton(tk.Canvas):
         bg: str = ACCENT,
         fg: str = "#ffffff",
         hover: str | None = None,
-        disabled_bg: str = "#e5e7eb",
-        disabled_fg: str = "#9ca3af",
+        disabled_bg: str | None = None,
+        disabled_fg: str | None = None,
         outline: str = "",
         font_size: int = 10,
         bold: bool = True,
         padx: int = 16,
         pady: int = 7,
         radius: int = 10,
-        parent_bg: str = PAGE,
+        parent_bg: str | None = None,
         width: int | None = None,
         height: int | None = None,
     ) -> None:
+        parent_bg = PAGE if parent_bg is None else parent_bg
+        disabled_bg = DISABLED_BG if disabled_bg is None else disabled_bg
+        disabled_fg = DISABLED_FG if disabled_fg is None else disabled_fg
         self._font = tkfont.Font(family=FAMILY, size=font_size, weight="bold" if bold else "normal")
         own_width = width or self._font.measure(text) + padx * 2
         own_height = height or self._font.metrics("linespace") + pady * 2
@@ -458,11 +487,13 @@ class Switch(tk.Canvas):
         *,
         command=None,
         on_color: str = ACCENT,
-        off_color: str = "#cbd5e1",
-        parent_bg: str = PAGE,
+        off_color: str | None = None,
+        parent_bg: str | None = None,
         width: int = 46,
         height: int = 26,
     ) -> None:
+        off_color = SWITCH_OFF if off_color is None else off_color
+        parent_bg = PAGE if parent_bg is None else parent_bg
         super().__init__(master, width=width, height=height, bg=parent_bg, highlightthickness=0, bd=0, cursor="hand2")
         self._var = variable
         self._command = command
@@ -503,10 +534,11 @@ class Segmented(tk.Canvas):
         variable: tk.StringVar,
         *,
         command=None,
-        parent_bg: str = PAGE,
+        parent_bg: str | None = None,
         segment_width: int = 96,
         height: int = 32,
     ) -> None:
+        parent_bg = PAGE if parent_bg is None else parent_bg
         self._labels = options
         self._var = variable
         self._command = command
@@ -534,7 +566,7 @@ class Segmented(tk.Canvas):
             if option == active:
                 self.create_polygon(
                     _rounded_points(x0, 4, x1, self._h - 4, (self._h - 8) / 2),
-                    smooth=True, splinesteps=18, fill="#ffffff", outline=BORDER,
+                    smooth=True, splinesteps=18, fill=CHIP, outline=BORDER,
                     width=1, tags="seg",
                 )
             self.create_text(
@@ -633,7 +665,8 @@ class NavItem(tk.Canvas):
 class StatusPill(tk.Canvas):
     """Индикатор состояния с цветной точкой."""
 
-    def __init__(self, master: tk.Misc, *, parent_bg: str = PAGE) -> None:
+    def __init__(self, master: tk.Misc, *, parent_bg: str | None = None) -> None:
+        parent_bg = PAGE if parent_bg is None else parent_bg
         super().__init__(master, width=150, height=30, bg=parent_bg, highlightthickness=0, bd=0)
         self._font = tkfont.Font(family=FAMILY, size=9, weight="bold")
         self._shape = self.create_polygon(
@@ -752,6 +785,10 @@ class SorterApp(tk.Tk):
 
     # --------------------------------------------------------------------- оформление
     def _build_style(self) -> None:
+        self.option_add("*TCombobox*Listbox.background", FIELD_BG)
+        self.option_add("*TCombobox*Listbox.foreground", TEXT)
+        self.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
+        self.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
         style = ttk.Style(self)
         try:
             style.theme_use("clam")
@@ -763,17 +800,29 @@ class SorterApp(tk.Tk):
         style.configure("Muted.TLabel", background=PAGE, foreground=MUTED, font=(FAMILY, 9))
         style.configure("Field.TLabel", background=CARD, foreground=MUTED, font=(FAMILY, 9))
         style.configure("Card.TLabel", background=CARD, foreground=TEXT)
-        style.configure("TEntry", padding=6, fieldbackground="#fbfbfe", bordercolor=BORDER,
+        style.configure("TEntry", padding=6, fieldbackground=FIELD_BG, foreground=TEXT,
+                        insertcolor=TEXT, bordercolor=BORDER,
                         lightcolor=BORDER, darkcolor=BORDER, relief="flat")
-        style.configure("TSpinbox", padding=5, fieldbackground="#fbfbfe", bordercolor=BORDER,
+        style.configure("TSpinbox", padding=5, fieldbackground=FIELD_BG, foreground=TEXT,
+                        insertcolor=TEXT, bordercolor=BORDER, arrowcolor=MUTED,
                         arrowsize=12, relief="flat")
+        style.map("TEntry", fieldbackground=[("disabled", FIELD_BG)], foreground=[("disabled", MUTED)])
+        style.configure("TCombobox", padding=5, fieldbackground=FIELD_BG, foreground=TEXT,
+                        background=GHOST, arrowcolor=MUTED, bordercolor=BORDER)
+        style.map(
+            "TCombobox",
+            fieldbackground=[("readonly", FIELD_BG)],
+            foreground=[("readonly", TEXT)],
+            selectbackground=[("readonly", FIELD_BG)],
+            selectforeground=[("readonly", TEXT)],
+        )
         style.configure("Treeview", background=CARD, fieldbackground=CARD, rowheight=31,
                         borderwidth=0, font=(FAMILY, 9))
         style.configure("Treeview.Heading", background=ROW_SOFT, foreground=MUTED,
                         relief="flat", padding=(10, 9), font=(FAMILY, 9, "bold"))
-        style.map("Treeview.Heading", background=[("active", "#f2f4fa")])
+        style.map("Treeview.Heading", background=[("active", GHOST_HOVER)])
         style.map("Treeview", background=[("selected", ACCENT_SOFT)], foreground=[("selected", TEXT)])
-        style.configure("Vertical.TScrollbar", background="#dfe3ee", troughcolor=CARD,
+        style.configure("Vertical.TScrollbar", background=SCROLL, troughcolor=CARD,
                         bordercolor=CARD, arrowcolor=MUTED, relief="flat", arrowsize=12)
         style.configure("TCheckbutton", background=CARD, foreground=TEXT, font=(FAMILY, 9))
         style.configure("TLabelframe", background=CARD, borderwidth=0)
@@ -873,6 +922,11 @@ class SorterApp(tk.Tk):
 
         right = tk.Frame(header, bg=PAGE)
         right.grid(row=0, column=1, sticky="e")
+        self.theme_button = PillButton(
+            right, "Тема", self._toggle_theme, bg=GHOST, fg=TEXT, hover=GHOST_HOVER,
+            parent_bg=PAGE, height=30, radius=9, font_size=9, padx=12,
+        )
+        self.theme_button.pack(side="left", padx=(0, 10))
         self.status_pill = StatusPill(right, parent_bg=PAGE)
         self.status_pill.pack(side="left", padx=(0, 14))
         self.header_actions = tk.Frame(right, bg=PAGE)
@@ -912,6 +966,7 @@ class SorterApp(tk.Tk):
         self._show_page(name if name in self.pages else "monitor")
 
     def _build_header_actions(self, page: str) -> None:
+        self.btn_sort = None
         for child in self.header_actions.winfo_children():
             child.destroy()
 
@@ -1621,7 +1676,7 @@ class SorterApp(tk.Tk):
         self.var_log = tk.StringVar()
         self.var_db = tk.StringVar()
         self.var_sort_on_start = tk.BooleanVar()
-        self.var_theme = tk.StringVar(value=self.settings.theme)
+        self.var_theme = tk.StringVar(value=THEME_LABELS.get(self.settings.theme, "Светлая"))
         self.autostart_var = tk.BooleanVar(value=self._autostart_enabled())
 
         form_card = Card(page, padding=18, fit_height=True)
@@ -1719,8 +1774,21 @@ class SorterApp(tk.Tk):
 
         add_field(right, 2, "База истории", build_db)
 
-        def build_autostart(index: int) -> None:
+        def build_theme(index: int) -> None:
             box = tk.Frame(right, bg=CARD)
+            box.grid(row=index, column=1, sticky="w", pady=7)
+            Segmented(
+                box, ["Светлая", "Тёмная"], self.var_theme,
+                parent_bg=CARD, segment_width=96, height=30,
+            ).pack(side="left")
+            tk.Label(
+                box, text="перезапуск", bg=CARD, fg=TEXT_DIM, font=(FAMILY, 8),
+            ).pack(side="left", padx=8)
+
+        add_field(right, 3, "Тема", build_theme)
+
+        def build_autostart(index: int) -> None:
+            box = tk.Frame(left, bg=CARD)
             box.grid(row=index, column=1, sticky="w", pady=7)
             self.autostart_switch = Switch(
                 box, self.autostart_var, command=self._toggle_autostart, parent_bg=CARD,
@@ -1804,7 +1872,7 @@ class SorterApp(tk.Tk):
         self.var_log.set(str(self.settings.log_file) if self.settings.log_file else "")
         self.var_db.set(str(self.settings.history_db))
         self.var_sort_on_start.set(bool(self.settings.sort_on_start))
-        self.var_theme.set(self.settings.theme)
+        self.var_theme.set(THEME_LABELS.get(self.settings.theme, "Светлая"))
         self._refresh_category_tree()
 
     def _refresh_category_tree(self) -> None:
@@ -1832,7 +1900,7 @@ class SorterApp(tk.Tk):
             "dry_run": bool(self.var_dry.get()),
             "sort_on_start": bool(self.var_sort_on_start.get()),
             "sort_on_start_limit": self.settings.sort_on_start_limit,
-            "theme": self.var_theme.get(),
+            "theme": THEME_VALUES.get(self.var_theme.get(), "light"),
             "rules": list(self._rules),
             "log_file": self.var_log.get().strip() or None,
             "history_db": self.var_db.get().strip(),
@@ -1889,10 +1957,11 @@ class SorterApp(tk.Tk):
         finally:
             probe.unlink(missing_ok=True)
 
-        self._apply_config()
+        if self._apply_config():
+            return
         messagebox.showinfo(APP_TITLE, "Настройки сохранены и применены.")
 
-    def _apply_config(self) -> None:
+    def _apply_config(self) -> bool:
         was_running = self.watcher is not None
         if was_running:
             self._on_stop()
@@ -1900,7 +1969,7 @@ class SorterApp(tk.Tk):
             new_settings = load_config(self._config_path)
         except ConfigError as exc:
             messagebox.showerror(APP_TITLE, f"Конфиг сохранён, но не применяется:\n{exc}")
-            return
+            return False
 
         old_db = self.settings.history_db
         self.settings = new_settings
@@ -1927,9 +1996,10 @@ class SorterApp(tk.Tk):
                 "Тема изменится после перезапуска. Перезапустить приложение сейчас?",
             ):
                 self._restart_app()
-                return
+                return True
         if was_running:
             self._on_start()
+        return False
 
     # --------------------------------------------------------------- категории UI
     def _category_dialog(self, title: str, name: str = "", extensions: str = ""):
@@ -2097,13 +2167,13 @@ class SorterApp(tk.Tk):
     def _update_running_ui(self) -> None:
         running = self.watcher is not None
         if running:
-            self.status_pill.set_state("● Работает", GREEN, "#e8f6ee")
+            self.status_pill.set_state("● Работает", GREEN, _soft_color(GREEN))
             self._side_dot.itemconfigure(self._side_dot_id, fill="#34d399")
             self._side_state.configure(text="Наблюдение включено")
             self.btn_toggle.set_text("Остановить")
             self.btn_toggle.set_palette("#3b4559", "#4a5568")
         else:
-            self.status_pill.set_state("■ Остановлен", MUTED, "#eef0f7")
+            self.status_pill.set_state("■ Остановлен", MUTED, GHOST)
             self._side_dot.itemconfigure(self._side_dot_id, fill="#5f6b80")
             self._side_state.configure(text="Остановлен")
             self.btn_toggle.set_text("Запустить")
@@ -2169,7 +2239,11 @@ class SorterApp(tk.Tk):
             self._update_running_ui()
         button = getattr(self, "btn_sort", None)
         if button is not None:
-            button.set_enabled(not busy)
+            try:
+                button.set_enabled(not busy)
+            except tk.TclError:
+                # Кнопка могла быть уничтожена при смене вкладки — ссылку забываем.
+                self.btn_sort = None
 
     def _update_cards(self) -> None:
         try:
@@ -2476,6 +2550,12 @@ class SorterApp(tk.Tk):
                 messagebox.showerror(APP_TITLE, f"Не удалось отключить автозапуск:\n{exc}")
                 return
             logging.getLogger("sorter.gui").info("Автозапуск отключён")
+
+    def _toggle_theme(self) -> None:
+        """Переключить тему: сохраняет конфиг и предлагает перезапуск."""
+        target = "light" if self.settings.theme == "dark" else "dark"
+        self.var_theme.set(THEME_LABELS[target])
+        self._save_settings()
 
     def _restart_app(self) -> None:
         """Перезапустить приложение (нужно для смены темы)."""

@@ -40,6 +40,10 @@ Windows / macOS / Linux.
 | --- | --- |
 | ![Статистика](assets/screenshot-stats.png) | ![Настройки](assets/screenshot-settings.png) |
 
+Тёмная тема — та же вёрстка, отдельная палитра:
+
+![Тёмная тема](assets/screenshot-dark.png)
+
 ## Скачать
 
 Готовый `GRUSORT.exe` (Windows, без установки и без Python) — раздел
