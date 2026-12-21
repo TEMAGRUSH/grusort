@@ -943,41 +943,52 @@ class SorterApp(tk.Tk):
     # ------------------------------------------------------------------- история
     def _build_history_page(self) -> None:
         page = self.pages["history"]
-        page.grid_rowconfigure(1, weight=1)
+        page.grid_rowconfigure(2, weight=1)
         page.grid_columnconfigure(0, weight=1)
 
-        toolbar = tk.Frame(page, bg=PAGE)
-        toolbar.grid(row=0, column=0, sticky="ew")
+        # строка фильтров
+        filters = tk.Frame(page, bg=PAGE)
+        filters.grid(row=0, column=0, sticky="ew")
+        filters.grid_columnconfigure(1, weight=1)
 
-        tk.Label(toolbar, text="Поиск", bg=PAGE, fg=MUTED, font=(FAMILY, 9)).pack(side="left")
+        tk.Label(filters, text="Поиск", bg=PAGE, fg=MUTED, font=(FAMILY, 9)).grid(row=0, column=0, sticky="w")
         self.search_var = tk.StringVar()
-        search = ttk.Entry(toolbar, textvariable=self.search_var, width=28)
-        search.pack(side="left", padx=(8, 16), ipady=1)
+        search = ttk.Entry(filters, textvariable=self.search_var)
+        search.grid(row=0, column=1, sticky="ew", padx=10, ipady=1)
         search.bind("<KeyRelease>", lambda _event: self._refresh_history())
 
         self.filter_var = tk.StringVar(value="Все")
         Segmented(
-            toolbar, ["Все", "Активные", "Отменённые"], self.filter_var,
-            command=self._refresh_history, parent_bg=PAGE,
-        ).pack(side="left")
+            filters, ["Все", "Активные", "Отменённые"], self.filter_var,
+            command=self._refresh_history, parent_bg=PAGE, segment_width=104,
+        ).grid(row=0, column=2, sticky="e")
+
+        # строка действий
+        actions = tk.Frame(page, bg=PAGE)
+        actions.grid(row=1, column=0, sticky="ew", pady=(10, 0))
 
         PillButton(
-            toolbar, "Отменить выбранные", self._undo_selected,
+            actions, "Выбрать все", self._select_all,
+            bg="#eceef7", fg=TEXT, hover="#e2e5f2", parent_bg=PAGE, height=32, radius=9, font_size=9,
+        ).pack(side="left")
+        PillButton(
+            actions, "Снять выбор", self._clear_selection,
+            bg="#eceef7", fg=TEXT, hover="#e2e5f2", parent_bg=PAGE, height=32, radius=9, font_size=9,
+        ).pack(side="left", padx=8)
+
+        PillButton(
+            actions, "Отменить выбранные", self._undo_selected,
             bg=RED, hover=RED_HOVER, parent_bg=PAGE, height=32, radius=9, font_size=9,
         ).pack(side="right")
         self.undo_n_var = tk.StringVar(value="1")
-        ttk.Spinbox(toolbar, from_=1, to=100, width=4, textvariable=self.undo_n_var).pack(side="right", padx=6)
+        ttk.Spinbox(actions, from_=1, to=100, width=4, textvariable=self.undo_n_var).pack(side="right", padx=6)
         PillButton(
-            toolbar, "Отменить последние", self._undo_last,
+            actions, "Отменить последние", self._undo_last,
             bg="#eceef7", fg=TEXT, hover="#e2e5f2", parent_bg=PAGE, height=32, radius=9, font_size=9,
         ).pack(side="right")
-        PillButton(
-            toolbar, "Выбрать все", self._select_all,
-            bg="#eceef7", fg=TEXT, hover="#e2e5f2", parent_bg=PAGE, height=32, radius=9, font_size=9,
-        ).pack(side="right", padx=(0, 8))
 
         card = Card(page, padding=10)
-        card.grid(row=1, column=0, sticky="nsew", pady=(12, 0))
+        card.grid(row=2, column=0, sticky="nsew", pady=(12, 0))
         body = card.body
         body.grid_rowconfigure(0, weight=1)
         body.grid_columnconfigure(0, weight=1)
@@ -985,15 +996,15 @@ class SorterApp(tk.Tk):
         columns = ("id", "ts", "name", "dst", "status")
         self.tree = ttk.Treeview(body, columns=columns, show="headings", selectmode="extended")
         layout = (
-            ("id", "#", 56, False),
-            ("ts", "Время", 150, False),
-            ("name", "Файл", 240, True),
-            ("dst", "Куда", 470, True),
-            ("status", "Статус", 110, False),
+            ("id", "#", 52, False),
+            ("ts", "Время", 142, False),
+            ("name", "Файл", 300, True),
+            ("dst", "Куда", 170, False),
+            ("status", "Статус", 100, False),
         )
-        for key, text, width, stretch in layout:
-            self.tree.heading(key, text=text)
-            self.tree.column(key, width=width, minwidth=50, anchor="w", stretch=stretch)
+        for key, text_value, width, stretch in layout:
+            self.tree.heading(key, text=text_value)
+            self.tree.column(key, width=width, minwidth=45, anchor="w", stretch=stretch)
         scroll = ttk.Scrollbar(body, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
         self.tree.grid(row=0, column=0, sticky="nsew")
@@ -1035,7 +1046,7 @@ class SorterApp(tk.Tk):
                     record.id,
                     record.ts.replace("T", " "),
                     Path(record.src).name,
-                    str(Path(record.dst).parent),
+                    Path(record.dst).parent.name,
                     "отменено" if record.undone else "активно",
                 ),
                 tags=("undone",) if record.undone else (
@@ -1766,6 +1777,10 @@ class SorterApp(tk.Tk):
             pid_file.unlink(missing_ok=True)
 
     # -------------------------------------------------------------------- undo
+    def _clear_selection(self) -> None:
+        """Снять выделение со всех строк."""
+        self.tree.selection_remove(*self.tree.selection())
+
     def _select_all(self) -> None:
         """Выделить все строки, видимые с текущим фильтром."""
         children = self.tree.get_children()
