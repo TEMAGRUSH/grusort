@@ -1,5 +1,5 @@
 @echo off
-rem Запуск графического приложения без консольного окна.
+rem Запуск GRUSORT без консольного окна.
 setlocal
 set "HERE=%~dp0"
 set "PYTHONPATH=%HERE%libs;%PYTHONPATH%"

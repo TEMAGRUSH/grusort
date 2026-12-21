@@ -28,6 +28,9 @@ debounce_seconds: 4
 # true — только показывать, что куда ушло бы (ничего не перемещается).
 dry_run: false
 
+# true — при запуске приложения сразу разложить то, что уже лежит в корне папки.
+sort_on_start: true
+
 # Лог в файл (null — только консоль).
 log_file: "~/.downloads_sorter/sorter.log"
 

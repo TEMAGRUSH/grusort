@@ -3,7 +3,7 @@
 ## Windows
 
 Для приложения проще всего включить тумблер **«Автозапуск»** во вкладке «Настройки»: он создаёт
-`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\DownloadsSorter.vbs`, который тихо
+`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\GRUSORT.vbs`, который тихо
 запускает exe при входе в систему. Выключение — тем же тумблером.
 
 Для CLI-демона — задача Планировщика:
@@ -13,7 +13,7 @@ $action  = New-ScheduledTaskAction -Execute "pythonw.exe" `
   -Argument "C:\sorter\main.py run --config C:\sorter\config.yaml" `
   -WorkingDirectory "C:\sorter"
 $trigger = New-ScheduledTaskTrigger -AtLogOn
-Register-ScheduledTask -TaskName "DownloadsSorter" -Action $action -Trigger $trigger -RunLevel Limited
+Register-ScheduledTask -TaskName "GRUSORT" -Action $action -Trigger $trigger -RunLevel Limited
 ```
 
 ## macOS

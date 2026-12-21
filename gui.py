@@ -28,8 +28,8 @@ from config import Config, ConfigError, load_config
 from history import History, MoveRecord
 from watcher import DownloadsWatcher, sort_existing
 
-APP_TITLE = "Сортёр загрузок"
-APP_VERSION = "1.3"
+APP_TITLE = "GRUSORT"
+APP_VERSION = "2.0"
 
 # В собранном exe (PyInstaller) __file__ указывает во временную папку распаковки,
 # поэтому рабочие файлы ищутся рядом с самим exe, а ресурсы — в бандле.
@@ -69,6 +69,31 @@ FAMILY = "Segoe UI" if sys.platform == "win32" else "Helvetica"
 MONO = "Consolas" if sys.platform == "win32" else "Menlo"
 
 LOG_FORMAT = "%(asctime)s | %(levelname)-7s | %(message)s"
+
+#: Палитра для диаграмм.
+PALETTE = ["#4f46e5", "#6366f1", "#818cf8", "#0ea5e9", "#22c55e", "#f59e0b", "#e11d48"]
+
+#: Мягкие фоны под цвет акцента (бейджи карточек).
+SOFT_COLORS = {
+    ACCENT: "#eef0ff",
+    "#0ea5e9": "#e6f5fd",
+    GREEN: "#e8f6ee",
+    RED: "#fdeef2",
+    AMBER: "#fdf3e3",
+}
+
+
+def _short_path(path: Path) -> str:
+    """Короткое представление пути для сайдбара: «…\\родитель\\папка»."""
+    parts = path.parts
+    if len(parts) <= 2:
+        return str(path)
+    return "…\\" + "\\".join(parts[-2:])
+
+
+def _soft_color(color: str) -> str:
+    """Мягкий фон для акцентного цвета."""
+    return SOFT_COLORS.get(color, "#eef0ff")
 
 PAGES: tuple[tuple[str, str, str], ...] = (
     ("monitor", "Монитор", "Что происходит прямо сейчас"),
@@ -148,7 +173,7 @@ def _startup_shortcut() -> Path | None:
         / "Start Menu"
         / "Programs"
         / "Startup"
-        / "DownloadsSorter.vbs"
+        / "GRUSORT.vbs"
     )
 
 
@@ -216,17 +241,22 @@ class Card(tk.Canvas):
     def _on_configure(self, event: "tk.Event") -> None:
         width, height = event.width, event.height
         self.delete("card")
+        self.delete("shadow")
         self.create_polygon(
-            _rounded_points(1, 1, width - 1, height - 1, self._radius),
+            _rounded_points(3, 5, width - 3, height - 1, self._radius),
+            smooth=True, splinesteps=24, fill="#e7eaf4", outline="", tags="shadow",
+        )
+        self.create_polygon(
+            _rounded_points(1, 1, width - 2, height - 4, self._radius),
             smooth=True, splinesteps=24, fill=self._fill,
             outline=self._border, width=1, tags="card",
         )
-        self.tag_lower("card")
         self.itemconfigure(
             self._window,
             width=max(width - 2 * self._padding, 20),
-            height=max(height - 2 * self._padding, 20),
+            height=max(height - 2 * self._padding - 4, 18),
         )
+        self.tag_raise(self._window)
 
 
 class PillButton(tk.Canvas):
@@ -428,6 +458,84 @@ class Segmented(tk.Canvas):
             self._command()
 
 
+class NavItem(tk.Canvas):
+    """Пункт бокового меню: скруглённая подсветка, иконка и подпись."""
+
+    GLYPH_COLOR = "#8b97ad"
+
+    def __init__(self, master: tk.Misc, text: str, kind: str, command) -> None:
+        super().__init__(
+            master, width=208, height=42, bg=SIDEBAR, highlightthickness=0, bd=0, cursor="hand2",
+        )
+        self._command = command
+        self._active = False
+        self._hover = False
+        self._shape = self.create_polygon(
+            _rounded_points(1, 1, 207, 41, 11), smooth=True, splinesteps=18,
+            fill=SIDEBAR, outline="",
+        )
+        self._glyph = self._draw_glyph(kind)
+        self._label = self.create_text(
+            46, 22, text=text, anchor="w", fill=SIDEBAR_TEXT, font=(FAMILY, 10),
+        )
+        self._canvas_width = 208
+        self.bind("<Button-1>", lambda _event: self._command())
+        self.bind("<Enter>", lambda _event: self._set_hover(True))
+        self.bind("<Leave>", lambda _event: self._set_hover(False))
+        self.bind("<Configure>", self._on_resize)
+
+    def _on_resize(self, event: "tk.Event") -> None:
+        if event.width == self._canvas_width:
+            return
+        self._canvas_width = event.width
+        self.coords(self._shape, *_rounded_points(1, 1, event.width - 1, 41, 11))
+
+    def _draw_glyph(self, kind: str) -> list[int]:
+        color = self.GLYPH_COLOR
+        items: list[int] = []
+        if kind == "monitor":
+            items.append(self.create_oval(15, 12, 31, 28, outline=color, width=2))
+            items.append(self.create_oval(20.5, 17.5, 25.5, 22.5, fill=color, outline=""))
+        elif kind == "history":
+            for y in (14, 21, 28):
+                items.append(self.create_line(15, y, 31, y, fill=color, width=2))
+        elif kind == "stats":
+            items.append(self.create_line(16, 30, 16, 21, fill=color, width=4))
+            items.append(self.create_line(23, 30, 23, 12, fill=color, width=4))
+            items.append(self.create_line(30, 30, 30, 25, fill=color, width=4))
+        else:
+            for y, knob in ((16, 25), (25, 18)):
+                items.append(self.create_line(14, y, 32, y, fill=color, width=2))
+                items.append(self.create_oval(knob - 3, y - 3, knob + 3, y + 3, fill=color, outline=""))
+        return items
+
+    def set_active(self, active: bool) -> None:
+        self._active = active
+        self._paint()
+
+    def _set_hover(self, hover: bool) -> None:
+        self._hover = hover
+        self._paint()
+
+    def _paint(self) -> None:
+        if self._active:
+            self.itemconfigure(self._shape, fill=SIDEBAR_ACTIVE)
+            color, text_color, weight = "#ffffff", SIDEBAR_TEXT_ACTIVE, "bold"
+        elif self._hover:
+            self.itemconfigure(self._shape, fill=SIDEBAR_HOVER)
+            color, text_color, weight = "#c7d2e5", "#e5e9f2", "normal"
+        else:
+            self.itemconfigure(self._shape, fill=SIDEBAR)
+            color, text_color, weight = self.GLYPH_COLOR, SIDEBAR_TEXT, "normal"
+        for item in self._glyph:
+            self.itemconfigure(item, fill=color)
+            try:
+                self.itemconfigure(item, outline=color)
+            except tk.TclError:
+                pass
+        self.itemconfigure(self._label, fill=text_color, font=(FAMILY, 10, weight))
+
+
 class StatusPill(tk.Canvas):
     """Индикатор состояния с цветной точкой."""
 
@@ -472,9 +580,10 @@ class SorterApp(tk.Tk):
         self._day_data: list[tuple[str, int]] = []
 
         self._log_queue: "queue.Queue[logging.LogRecord]" = queue.Queue(LOG_QUEUE_LIMIT)
+        self._sort_results: "queue.Queue[tuple[str, bool]]" = queue.Queue()
         self._log_formatter = logging.Formatter(LOG_FORMAT, "%H:%M:%S")
 
-        self.title(APP_TITLE)
+        self.title(f"{APP_TITLE} — сортёр загрузок")
         self.minsize(1000, 660)
         self.configure(bg=PAGE)
 
@@ -602,28 +711,17 @@ class SorterApp(tk.Tk):
         mark = tk.Canvas(brand, width=38, height=38, bg=SIDEBAR, highlightthickness=0)
         mark.pack(side="left")
         mark.create_polygon(_rounded_points(0, 0, 38, 38, 12), smooth=True, splinesteps=20, fill=ACCENT, outline="")
-        mark.create_text(19, 20, text="С", fill="#ffffff", font=(FAMILY, 15, "bold"))
+        mark.create_text(19, 20, text="G", fill="#ffffff", font=(FAMILY, 15, "bold"))
         titles = tk.Frame(brand, bg=SIDEBAR)
         titles.pack(side="left", padx=10)
-        tk.Label(titles, text="Сортёр", bg=SIDEBAR, fg="#ffffff", font=(FAMILY, 12, "bold")).pack(anchor="w")
-        tk.Label(titles, text="Download sorter", bg=SIDEBAR, fg="#5f6b80", font=(FAMILY, 8)).pack(anchor="w")
+        tk.Label(titles, text="GRUSORT", bg=SIDEBAR, fg="#ffffff", font=(FAMILY, 13, "bold")).pack(anchor="w")
+        tk.Label(titles, text="сортёр загрузок", bg=SIDEBAR, fg="#5f6b80", font=(FAMILY, 8)).pack(anchor="w")
 
-        self._nav_items: dict[str, tuple[tk.Frame, tk.Frame, tk.Label]] = {}
+        self._nav: dict[str, NavItem] = {}
         for name, title, _subtitle in PAGES:
-            row = tk.Frame(self.sidebar, bg=SIDEBAR, cursor="hand2")
-            row.pack(fill="x", padx=12, pady=2)
-            bar = tk.Frame(row, bg=SIDEBAR, width=3)
-            bar.pack(side="left", fill="y")
-            label = tk.Label(
-                row, text=title, bg=SIDEBAR, fg=SIDEBAR_TEXT,
-                font=(FAMILY, 10), anchor="w", padx=14, pady=11, cursor="hand2",
-            )
-            label.pack(side="left", fill="x", expand=True)
-            for widget in (row, label):
-                widget.bind("<Button-1>", lambda _e, n=name: self._show_page(n))
-                widget.bind("<Enter>", lambda _e, n=name: self._hover_nav(n, True))
-                widget.bind("<Leave>", lambda _e, n=name: self._hover_nav(n, False))
-            self._nav_items[name] = (row, bar, label)
+            item = NavItem(self.sidebar, title, name, lambda n=name: self._show_page(n))
+            item.pack(fill="x", padx=10, pady=2)
+            self._nav[name] = item
 
         self._build_sidebar_status()
 
@@ -647,7 +745,7 @@ class SorterApp(tk.Tk):
             box, text="Папка наблюдения", bg=SIDEBAR_ACTIVE, fg="#67748c", font=(FAMILY, 8),
         ).pack(anchor="w", pady=(10, 0))
         self._side_path = tk.Label(
-            box, text=str(self.settings.watch_dir), bg=SIDEBAR_ACTIVE, fg="#c7d2e5",
+            box, text=_short_path(self.settings.watch_dir), bg=SIDEBAR_ACTIVE, fg="#c7d2e5",
             font=(FAMILY, 8), wraplength=170, justify="left",
         )
         self._side_path.pack(anchor="w")
@@ -693,28 +791,13 @@ class SorterApp(tk.Tk):
             return
         self._page = name
         self.pages[name].tkraise()
-        for key, (row, bar, label) in self._nav_items.items():
-            active = key == name
-            row.configure(bg=SIDEBAR_ACTIVE if active else SIDEBAR)
-            label.configure(
-                bg=SIDEBAR_ACTIVE if active else SIDEBAR,
-                fg=SIDEBAR_TEXT_ACTIVE if active else SIDEBAR_TEXT,
-                font=(FAMILY, 10, "bold" if active else "normal"),
-            )
-            bar.configure(bg=ACCENT if active else SIDEBAR)
+        for key, item in self._nav.items():
+            item.set_active(key == name)
         for index, (key, title, subtitle) in enumerate(PAGES):
             if key == name:
                 self.header_title.configure(text=title)
                 self.header_subtitle.configure(text=subtitle)
         self._build_header_actions(name)
-
-    def _hover_nav(self, name: str, entering: bool) -> None:
-        if name == self._page:
-            return
-        row, _bar, label = self._nav_items[name]
-        color = SIDEBAR_HOVER if entering else SIDEBAR
-        row.configure(bg=color)
-        label.configure(bg=color)
 
     def _cycle_page(self, step: int) -> str:
         names = [name for name, _title, _sub in PAGES]
@@ -764,17 +847,30 @@ class SorterApp(tk.Tk):
                 bg=ACCENT, hover=ACCENT_HOVER, parent_bg=PAGE, radius=10,
             ).pack(side="left")
     # ------------------------------------------------------------------- монитор
-    def _stat_card(self, parent: tk.Misc, column: int, title: str, accent: str) -> tk.Label:
+    def _stat_card(
+        self, parent: tk.Misc, column: int, title: str, accent: str, hint: str,
+    ) -> tk.Label:
         card = Card(parent, padding=18, fit_height=True)
         card.grid(row=0, column=column, sticky="ew", padx=(0 if column == 0 else 12, 0))
+
         head = tk.Frame(card.body, bg=CARD)
         head.pack(fill="x")
-        dot = tk.Canvas(head, width=8, height=8, bg=CARD, highlightthickness=0)
-        dot.pack(side="left", pady=6)
-        dot.create_oval(0, 0, 8, 8, fill=accent, outline="")
-        tk.Label(head, text=title.upper(), bg=CARD, fg=MUTED, font=(FAMILY, 8, "bold")).pack(side="left", padx=8)
-        value = tk.Label(card.body, text="0", bg=CARD, fg=TEXT, font=(FAMILY, 26, "bold"))
-        value.pack(anchor="w", pady=(4, 0))
+        badge = tk.Canvas(head, width=30, height=30, bg=CARD, highlightthickness=0)
+        badge.pack(side="left")
+        badge.create_polygon(
+            _rounded_points(0, 0, 30, 30, 9), smooth=True, splinesteps=16,
+            fill=_soft_color(accent), outline="",
+        )
+        badge.create_oval(11, 11, 19, 19, fill=accent, outline="")
+        titles = tk.Frame(head, bg=CARD)
+        titles.pack(side="left", padx=10)
+        tk.Label(
+            titles, text=title.upper(), bg=CARD, fg=MUTED, font=(FAMILY, 8, "bold"),
+        ).pack(anchor="w")
+        tk.Label(titles, text=hint, bg=CARD, fg="#9aa3b2", font=(FAMILY, 8)).pack(anchor="w")
+
+        value = tk.Label(card.body, text="0", bg=CARD, fg=TEXT, font=(FAMILY, 28, "bold"))
+        value.pack(anchor="w", pady=(6, 0))
         return value
 
     def _build_monitor_page(self) -> None:
@@ -786,9 +882,15 @@ class SorterApp(tk.Tk):
         cards.grid(row=0, column=0, sticky="ew")
         for index in range(3):
             cards.grid_columnconfigure(index, weight=1, uniform="cards")
-        self.card_session = self._stat_card(cards, 0, "Перемещено за сессию", ACCENT)
-        self.card_total = self._stat_card(cards, 1, "Всего в истории", "#0ea5e9")
-        self.card_pending = self._stat_card(cards, 2, "Можно отменить", GREEN)
+        self.card_session = self._stat_card(
+            cards, 0, "За сессию", ACCENT, "с момента открытия окна",
+        )
+        self.card_total = self._stat_card(
+            cards, 1, "Всего в истории", "#0ea5e9", "все перемещения",
+        )
+        self.card_pending = self._stat_card(
+            cards, 2, "Можно отменить", GREEN, "доступно для undo",
+        )
 
         holder = Card(page, padding=18)
         holder.grid(row=1, column=0, sticky="nsew", pady=(14, 0))
@@ -798,7 +900,11 @@ class SorterApp(tk.Tk):
 
         bar = tk.Frame(body, bg=CARD)
         bar.grid(row=0, column=0, sticky="ew", pady=(0, 10))
-        tk.Label(bar, text="Живой лог", bg=CARD, fg=TEXT, font=(FAMILY, 11, "bold")).pack(side="left")
+        for dot_color in ("#f87171", "#fbbf24", "#34d399"):
+            dot = tk.Canvas(bar, width=9, height=9, bg=CARD, highlightthickness=0)
+            dot.pack(side="left", padx=(0, 4))
+            dot.create_oval(0, 0, 9, 9, fill=dot_color, outline="")
+        tk.Label(bar, text="  Живой лог", bg=CARD, fg=TEXT, font=(FAMILY, 11, "bold")).pack(side="left")
         self._autoscroll = tk.BooleanVar(value=True)
         Switch(bar, self._autoscroll, parent_bg=CARD, width=40, height=22).pack(side="left", padx=(12, 6))
         tk.Label(bar, text="автопрокрутка", bg=CARD, fg=MUTED, font=(FAMILY, 9)).pack(side="left")
@@ -865,6 +971,10 @@ class SorterApp(tk.Tk):
             toolbar, "Отменить последние", self._undo_last,
             bg="#eceef7", fg=TEXT, hover="#e2e5f2", parent_bg=PAGE, height=32, radius=9, font_size=9,
         ).pack(side="right")
+        PillButton(
+            toolbar, "Выбрать все", self._select_all,
+            bg="#eceef7", fg=TEXT, hover="#e2e5f2", parent_bg=PAGE, height=32, radius=9, font_size=9,
+        ).pack(side="right", padx=(0, 8))
 
         card = Card(page, padding=10)
         card.grid(row=1, column=0, sticky="nsew", pady=(12, 0))
@@ -888,8 +998,9 @@ class SorterApp(tk.Tk):
         self.tree.configure(yscrollcommand=scroll.set)
         self.tree.grid(row=0, column=0, sticky="nsew")
         scroll.grid(row=0, column=1, sticky="ns")
-        self.tree.tag_configure("undone", foreground="#9aa3b2")
+        self.tree.tag_configure("undone", foreground="#9aa3b2", background="#f8f9fd")
         self.tree.tag_configure("active", foreground=TEXT)
+        self.tree.tag_configure("stripe", background="#fafbff")
         self.tree.bind("<Double-1>", lambda _event: self._reveal_selected())
 
         self.history_hint = tk.Label(body, text="", bg=CARD, fg=MUTED, font=(FAMILY, 9))
@@ -927,7 +1038,9 @@ class SorterApp(tk.Tk):
                     str(Path(record.dst).parent),
                     "отменено" if record.undone else "активно",
                 ),
-                tags=("undone",) if record.undone else ("active",),
+                tags=("undone",) if record.undone else (
+                    ("active", "stripe") if shown % 2 else ("active",)
+                ),
             )
             shown += 1
 
@@ -994,22 +1107,42 @@ class SorterApp(tk.Tk):
                                fill=MUTED, font=(FAMILY, 10))
             return
 
-        rows = data[:8]
-        maximum = max(value for _name, value in rows) or 1
-        label_width = 140
-        row_height = max(height / len(rows), 22)
-        bar_max = max(width - label_width - 70, 40)
+        rows = data[:7]
+        total = sum(value for _name, value in rows) or 1
+        radius = max(min(height / 2 - 14, 88), 40)
+        cx = radius + 18
+        cy = height / 2
+        start = 90.0
 
-        for index, (name, value) in enumerate(rows):
-            y = index * row_height + row_height / 2
-            canvas.create_text(0, y, text=name, anchor="w", fill=TEXT, font=(FAMILY, 9))
-            bar_width = max(bar_max * value / maximum, 3)
-            canvas.create_polygon(
-                _rounded_points(label_width, y - 7, label_width + bar_width, y + 7, 7),
-                smooth=True, splinesteps=14, fill=ACCENT, outline="",
+        for index, (_name, value) in enumerate(rows):
+            extent = -360.0 * value / total
+            canvas.create_arc(
+                cx - radius, cy - radius, cx + radius, cy + radius,
+                start=start, extent=extent, fill=PALETTE[index % len(PALETTE)],
+                outline=CARD, width=3, style="pieslice",
             )
-            canvas.create_text(label_width + bar_width + 10, y, text=str(value),
-                               anchor="w", fill=MUTED, font=(FAMILY, 9))
+            start += extent
+
+        inner = radius * 0.62
+        canvas.create_oval(cx - inner, cy - inner, cx + inner, cy + inner, fill=CARD, outline="")
+        canvas.create_text(cx, cy - 7, text=str(total), fill=TEXT, font=(FAMILY, 18, "bold"))
+        canvas.create_text(cx, cy + 11, text="файлов", fill=MUTED, font=(FAMILY, 8))
+
+        legend_x = cx + radius + 24
+        available = max(height - 16, 20)
+        row_height = min(24, available / max(len(rows), 1))
+        for index, (name, value) in enumerate(rows):
+            y = 8 + index * row_height
+            canvas.create_rectangle(
+                legend_x, y + 2, legend_x + 10, y + 12,
+                fill=PALETTE[index % len(PALETTE)], outline="",
+            )
+            canvas.create_text(
+                legend_x + 18, y + 7, text=name, anchor="w", fill=TEXT, font=(FAMILY, 9),
+            )
+            canvas.create_text(
+                width - 10, y + 7, text=str(value), anchor="e", fill=MUTED, font=(FAMILY, 9),
+            )
 
     def _draw_days(self, canvas: tk.Canvas, data: list[tuple[str, int]]) -> None:
         canvas.delete("all")
@@ -1055,6 +1188,7 @@ class SorterApp(tk.Tk):
         self.var_template = tk.StringVar()
         self.var_log = tk.StringVar()
         self.var_db = tk.StringVar()
+        self.var_sort_on_start = tk.BooleanVar()
         self.autostart_var = tk.BooleanVar(value=self._autostart_enabled())
 
         form_card = Card(page, padding=18, fit_height=True)
@@ -1169,6 +1303,16 @@ class SorterApp(tk.Tk):
 
         add_field(left, 3, "Автозапуск", build_autostart)
 
+        def build_sort_on_start(index: int) -> None:
+            box = tk.Frame(left, bg=CARD)
+            box.grid(row=index, column=1, sticky="w", pady=7)
+            Switch(box, self.var_sort_on_start, parent_bg=CARD).pack(side="left")
+            tk.Label(
+                box, text="разбирать папку при старте", bg=CARD, fg=TEXT, font=(FAMILY, 9),
+            ).pack(side="left", padx=8)
+
+        add_field(left, 4, "Автосортировка", build_sort_on_start)
+
         cat_card = Card(page, padding=16)
         cat_card.grid(row=1, column=0, sticky="nsew", pady=(12, 0))
         body = cat_card.body
@@ -1226,6 +1370,7 @@ class SorterApp(tk.Tk):
         self.var_template.set(self.settings.rename.template)
         self.var_log.set(str(self.settings.log_file) if self.settings.log_file else "")
         self.var_db.set(str(self.settings.history_db))
+        self.var_sort_on_start.set(bool(self.settings.sort_on_start))
         self._refresh_category_tree()
 
     def _refresh_category_tree(self) -> None:
@@ -1251,6 +1396,7 @@ class SorterApp(tk.Tk):
             "rename": {"enabled": bool(self.var_rename.get()), "template": template},
             "debounce_seconds": debounce,
             "dry_run": bool(self.var_dry.get()),
+            "sort_on_start": bool(self.var_sort_on_start.get()),
             "log_file": self.var_log.get().strip() or None,
             "history_db": self.var_db.get().strip(),
         }
@@ -1330,7 +1476,7 @@ class SorterApp(tk.Tk):
             self._session_start = self.history.count_moves()
 
         self._load_settings_form()
-        self._side_path.configure(text=str(new_settings.watch_dir))
+        self._side_path.configure(text=_short_path(new_settings.watch_dir))
         self._refresh_history()
         self._refresh_stats()
         self._update_cards()
@@ -1474,6 +1620,23 @@ class SorterApp(tk.Tk):
     def _autostart_watcher(self) -> None:
         if self.watcher is None:
             self._on_start()
+        if self.settings.sort_on_start:
+            self.after(700, self._auto_sort_startup)
+
+    def _auto_sort_startup(self) -> None:
+        """Сразу разложить накопленное в папке — без подтверждения и модальных окон."""
+        if self._busy:
+            return
+        try:
+            pending = sum(1 for item in self.settings.watch_dir.iterdir() if item.is_file())
+        except OSError:
+            return
+        if pending == 0:
+            return
+        logging.getLogger("sorter.gui").info(
+            "Автосортировка при запуске: файлов %s", pending
+        )
+        self._run_sort(dry_run=self.settings.dry_run, notify=False)
 
     def _update_running_ui(self) -> None:
         running = self.watcher is not None
@@ -1512,11 +1675,13 @@ class SorterApp(tk.Tk):
         if not self._busy:
             self._run_sort(dry_run=True)
 
-    def _run_sort(self, *, dry_run: bool) -> None:
+    def _run_sort(self, *, dry_run: bool, notify: bool = True) -> None:
         self._set_busy(True)
-        threading.Thread(target=self._sort_worker, args=(dry_run,), daemon=True).start()
+        threading.Thread(
+            target=self._sort_worker, args=(dry_run, notify), daemon=True
+        ).start()
 
-    def _sort_worker(self, dry_run: bool) -> None:
+    def _sort_worker(self, dry_run: bool, notify: bool) -> None:
         try:
             report = sort_existing(self.settings, dry_run=dry_run)
             verb = "перемещено бы" if dry_run else "перемещено"
@@ -1526,14 +1691,18 @@ class SorterApp(tk.Tk):
             )
         except Exception as exc:
             text = f"ошибка: {exc}"
-        self.after(0, lambda: self._after_sort(text))
+        # Tk нельзя трогать из рабочего потока: результат забирает _tick в главном потоке.
+        self._sort_results.put((text, notify))
 
-    def _after_sort(self, text: str) -> None:
+    def _after_sort(self, text: str, notify: bool = True) -> None:
         self._set_busy(False)
         self._refresh_history()
         self._refresh_stats()
         self._update_cards()
-        messagebox.showinfo(APP_TITLE, f"Разовый разбор завершён:\n\n{text}")
+        if notify:
+            messagebox.showinfo(APP_TITLE, f"Разовый разбор завершён:\n\n{text}")
+        else:
+            logging.getLogger("sorter.gui").info("Автосортировка: %s", text)
 
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
@@ -1557,6 +1726,12 @@ class SorterApp(tk.Tk):
 
     def _tick(self) -> None:
         self._update_cards()
+        try:
+            while True:
+                text, notify = self._sort_results.get_nowait()
+                self._after_sort(text, notify)
+        except queue.Empty:
+            pass
         self.after(1000, self._tick)
 
     # -------------------------------------------------------------------- прочее
@@ -1591,6 +1766,12 @@ class SorterApp(tk.Tk):
             pid_file.unlink(missing_ok=True)
 
     # -------------------------------------------------------------------- undo
+    def _select_all(self) -> None:
+        """Выделить все строки, видимые с текущим фильтром."""
+        children = self.tree.get_children()
+        if children:
+            self.tree.selection_set(children)
+
     def _undo_selected(self) -> None:
         ids = [int(iid) for iid in self.tree.selection()]
         if not ids:

@@ -33,6 +33,7 @@ KNOWN_KEYS = frozenset(
         "rename",
         "debounce_seconds",
         "dry_run",
+        "sort_on_start",
         "log_file",
         "history_db",
     }
@@ -61,6 +62,7 @@ class Config:
     rename: RenameConfig
     debounce_seconds: int
     dry_run: bool
+    sort_on_start: bool
     log_file: Path | None
     history_db: Path
 
@@ -126,6 +128,7 @@ def load_config(
         minimum=0,
     )
     dry_run = _parse_bool(raw.get("dry_run", False), "dry_run")
+    sort_on_start = _parse_bool(raw.get("sort_on_start", True), "sort_on_start")
     log_file = _resolve_optional_path(raw.get("log_file"), base_dir, "log_file")
     history_db = _resolve_path(
         raw.get("history_db", DEFAULT_HISTORY_DB), base_dir, "history_db"
@@ -141,6 +144,7 @@ def load_config(
         rename=rename,
         debounce_seconds=debounce_seconds,
         dry_run=dry_run,
+        sort_on_start=sort_on_start,
         log_file=log_file,
         history_db=history_db,
     )
