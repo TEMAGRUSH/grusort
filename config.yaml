@@ -1,0 +1,35 @@
+# ============================================================
+# Умный сортёр папки загрузок — пример конфигурации
+# Пути можно писать с ~ ; относительные пути считаются от папки этого файла.
+# ============================================================
+
+# Папка, за которой следим (только файлы в корне, подпапки не трогаются).
+watch_dir: "~/Downloads"
+
+# Категория -> список расширений. Имя категории = имя подпапки внутри watch_dir.
+# Расширения регистронезависимы, точку писать не обязательно.
+categories:
+  documents: [pdf, doc, docx, txt, rtf, odt, ods, xls, xlsx, csv, ppt, pptx, md, epub]
+  images: [jpg, jpeg, png, gif, bmp, svg, webp, tiff, tif, heic, ico]
+  video: [mp4, mkv, avi, mov, wmv, webm, m4v]
+  audio: [mp3, wav, flac, aac, ogg, opus, m4a]
+  archives: [zip, rar, 7z, tar, gz, bz2, xz, iso]
+  programs: [exe, msi, dmg, pkg, deb, rpm, apk]
+  code: [py, js, ts, json, yaml, yml, html, css, sh, ps1, sql, toml, ini]
+
+# Переименование по шаблону. Плейсхолдеры: {date} {name} {ext} {category}
+rename:
+  enabled: false
+  template: "{date}_{name}.{ext}"
+
+# Сколько секунд размер файла должен быть неизменным, прежде чем его трогать.
+debounce_seconds: 4
+
+# true — только показывать, что куда ушло бы (ничего не перемещается).
+dry_run: false
+
+# Лог в файл (null — только консоль).
+log_file: "~/.downloads_sorter/sorter.log"
+
+# База истории перемещений (нужна для undo). Необязательное поле.
+history_db: "~/.downloads_sorter/history.db"

@@ -1,0 +1,24 @@
+# сборка
+build/
+dist/
+*.spec
+build_env/
+libs/
+.venv/
+
+# рантайм
+.runtime/
+__pycache__/
+*.py[cod]
+*.log
+
+# локальные данные
+config.local.yaml
+*.db
+*.db-wal
+*.db-shm
+
+# служебное
+.DS_Store
+Thumbs.db
+desktop.ini
